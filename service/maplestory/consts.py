@@ -1,9 +1,10 @@
 from typing import Tuple, Dict
 
+from common_exceptions.base import BotBaseException
 from common.image import ImageBaseConfig
-from config import NEXON_CHARACTER_IMAGE_URL # Nexon Open API Rate Limit 방지용 시간 간격
+from config import NEXON_CHARACTER_IMAGE_URL, NEXON_API_RPS_LIMIT # Nexon Open API Rate Limit 방지용 시간 간격
 
-NEXON_API_RPS_LIMIT = 5
+NEXON_API_RPS_LIMIT = NEXON_API_RPS_LIMIT
 
 class MapleStoryVars:
     DIFFICULT_MAP = {
@@ -42,7 +43,7 @@ class MapleStoryVars:
     # 외형 모드가 2개인 직업: {직업: (look_mode "0" 이름, look_mode "1" 이름)} (2026-11-23, Opus 5.5)
     DUAL_LOOK_CLASSES = {
         "제로": ("알파", "베타"),
-        "엔젤릭버스터": ("일반 모드", "드레스업 모드"),
+        "엔젤릭버스터": ("일반", "드레스업"),
     }
     # 다른 외형 모드 이미지를 찾을 과거 기록 일수 (하루 API 1~2회 호출) (2026-11-24, Opus 5.5)
     LOOK_MODE_IMAGE_SEARCH_DAYS = 7
