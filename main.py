@@ -50,6 +50,20 @@ admin_commands = SECRET_ADMIN_COMMAND
 from common.dbconnector import AsyncDBConnector
 bot.db = AsyncDBConnector(POSTGRES_DSN_ASYNC) if DB_USE or BOT_TOKEN_RUN == "dev" else None
 
+# 사용자가 별칭(aliases)으로 명령어로 호출한 경우 제대로된 명령어로 안내 메세지 발송
+@bot.after_invoke
+async def warn_alias_command(ctx: commands.Context[BumKkiBot]):
+    if ctx.command and ctx.command.name != ctx.invoked_with:
+        # SECRET_COMMAND 제외
+        if ctx.command.name in SECRET_COMMANDS:
+            return
+        else:
+            await ctx.send(
+                f"{ctx.message.author.nick}님 `{ctx.command.name}` 명령어를 사용해주세양!",
+                reference=ctx.message
+            )
+            return
+
 # 디버그용 명령어 등록 from service.debug_command as deb_command
 @bot.command(name="디버그", usage="명령어", help="봇의 디버그용 명령어입니다. 관리자 권한이 필요합니다. 예: `븜 디버그 [명령어]`")
 async def bot_debug(ctx: commands.Context[BumKkiBot], arg: str = None):
@@ -98,17 +112,8 @@ async def run_deb_emoji_output(ctx: commands.Context[BumKkiBot]):
         return
     
     await basic_command.msg_toggle_emoji(ctx)
-    
-# 븜 help, 븜 도움말 -> 븜 명령어 리다이렉트
-@bot.command(name="help")
-async def run_deb_help_redirection(ctx: commands.Context[BumKkiBot], category: str = None):
-    await deb_command.deb_help_redirection(ctx, category)
 
-@bot.command(name="도움말")
-async def run_deb_help_redirection(ctx: commands.Context[BumKkiBot], category: str = None):
-    await deb_command.deb_help_redirection(ctx, category)
-
-@bot.command(name="명령어")
+@bot.command(name="명령어", aliases=["help", "도움말"])
 async def run_deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
     await deb_command.deb_help(ctx, category)
 
@@ -143,7 +148,8 @@ async def run_api_detail_info(ctx: commands.Context[BumKkiBot], character_name: 
 async def run_api_pcbang_notice(ctx: commands.Context[BumKkiBot]):
     await map_command.maple_pcbang_notice(ctx)
 
-@bot.command(name="썬데이", help="메이플스토리 썬데이 공지사항을 조회해양. 예: `븜 썬데이`")
+@bot.command(name="썬데이", aliases=["선데이"],
+             help="메이플스토리 썬데이 공지사항을 조회해양. 예: `븜 썬데이`")
 async def run_api_sunday_notice(ctx: commands.Context[BumKkiBot]):
     await map_command.maple_sunday_notice(ctx)
 

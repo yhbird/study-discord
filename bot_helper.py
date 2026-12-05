@@ -117,7 +117,6 @@ def build_command_hint(bot: commands.Bot, attempt: str) -> str | Literal[""]:
     all_names = []
     for c in bot.commands:
         all_names.append(c.name)
-        all_names.extend(c.aliases)
     commands = difflib.get_close_matches(attempt, all_names, n=3, cutoff=0.6)
     if any(cmd in commands for cmd in SECRET_COMMANDS):
         return ""

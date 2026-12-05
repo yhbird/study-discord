@@ -159,8 +159,10 @@ async def deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
 
     Returns:
         None: 사용법 안내 메시지를 채널에 전송 (None: 카테고리 목록 표시)
-    """
 
+    Note:
+        aliases: list[str] = ["help", "도움말"]  # 명령어의 별칭
+    """
     if ctx.message.author.bot:
         return
 
