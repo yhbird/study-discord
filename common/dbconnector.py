@@ -317,3 +317,26 @@ class AsyncDBConnector:
                     """, discord_id, service_code
                 )
                 return int(result.split()[-1])
+
+    async def record_nexon_api_token_usage(
+        self,
+        discord_id: int,
+        key_index: str,
+        *,
+        success: bool,
+        rate_limited: bool = False,
+    ) -> None:
+        """Nexon API 토큰 사용 기록(마지막 사용 일시, 호출/실패 횟수)을 갱신"""
+        async with self.pool.acquire() as connection:
+            conn: asyncpg.Connection = connection
+            query = """
+                update app_service.nexon_api_tokens
+                set latest_at = now(),
+                    call_counts = call_counts + 1,
+                    rate_limits = rate_limits + $3,
+                    error_counts = error_counts + $4
+                where discord_id = $1 and key_index = $2
+            """
+            rate_inc = 1 if rate_limited else 0
+            err_inc = 1 if (not success and not rate_limited) else 0
+            await conn.execute(query, discord_id, key_index, rate_inc, err_inc)

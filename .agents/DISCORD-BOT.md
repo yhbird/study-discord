@@ -1,15 +1,20 @@
 # DISCORD-BOT 개발 노트
-<!-- 작성 방법: .claude/README.md "DISCORD-BOT.md 작성 요령" 참고 -->
+<!-- 작성 방법: .agents/README.md "DISCORD-BOT.md 작성 요령" 참고 -->
 
 ## Category별 DISCORD-BOT 개발 및 변경사항
 
 ### A: 기능추가
+- [A001] `븜 메할일`에 `app_service.nexon_api_tokens` 개인 API 키 연동(`main` 미등록 시 `븜 넥슨토큰` 안내, `main`→`sub`→봇 기본 키 폴백, 사용 기록 갱신) 및 주간/월간 보스 전체 처치 완료 메시지 추가 (2026-12-06)
+- [A002] `븜 넥슨토큰` 개인정보 수집 동의 시 동의 일시(KST)가 포함된 DM 고지 추가 (2026-12-06)
+- [A003] `main.py`에 `@bot.after_invoke`(`warn_alias_command`)를 추가해 `aliases`로 명령어 호출 시(`SECRET_COMMANDS` 제외) 대표 명령어 사용 안내 메시지 발송 (2026-12-06)
 
 ### B: 버그 발생 및 해결
 - [B001] `ADMIN_CMD_4`가 `app.env`에 없어 `deb_log` 명령어 값이 `None` → 미해결 (2026-10-04)
 - [B002] `븜 이미지` 결과 없음 반복 → 덕덕고 `i.js`가 403 차단, ddgs 9.2.3이 숨기고 빈 결과 반환 → ddgs 9.16.0 업그레이드로 해결 (2026-10-04)
 - [B003] 던파 명령어에서 `DNFCIDNotFound`·`DNFCharacterNotFound` 안내가 안 나감 → `except NeopleAPIError`가 먼저 잡음 → MRO 기반 메시지 맵으로 해결 (2026-10-08)
 - [B004] 넥슨 점검 중 메이플 명령어가 "기본 정보를 찾을 수 없어양" 안내 → 점검 응답(400 `OPENAPI00010`)을 일반 400으로 처리 → `NexonAPIMaintenance` 예외와 점검 안내 메시지 추가로 해결 (2026-10-22)
+- [B005] `븜 메할일`에서 등록 보스와 다른 난이도로 처치 시 미처치로 표시되던 문제 → `_parse_scheduler_info`에서 `(content_name, cycle)` 기준 실제 처치 난이도(`cleared_other_difficulty`)를 수집해 미처치 목록에서 제외하도록 해결 (2026-12-06)
+- [B006] `TokenManageView.refresh()`가 `discord.ui.View.refresh(components)`를 가려 메시지 갱신 시 `TypeError`로 봇이 재시작되던 문제 → `refresh_panel()`로 변경해 해결 (2026-12-06)
 
 ### C: 에러 대처 메뉴얼
 - [C001] 시작 시 `Failed loading environment file` → `env/app.env` 없음 → `app.env.example` 복사 후 값 입력 (2026-10-04)
@@ -28,6 +33,8 @@
 - [E005] 메이플·던파·날씨·넥슨토큰의 except 블록을 `common_exceptions/error_message.py`의 `handle_command_error`로 통합, 실패 시 `CommandFailure` 발생 (2026-10-08)
 - [E006] `client_exceptions.py`의 미사용 YFinance·STK 중복 예외 삭제, finance는 `service/finance/exceptions.py` 사용 (2026-10-08)
 - [E007] `nexon_api_error_handler`가 HTTP 상태보다 `error.name`을 먼저 확인, OCID resolver는 `NexonAPICharacterNotFound`만 부정 캐시 (2026-10-22)
+- [E008] `븜 메할일` 보스 출력을 `(주기 순서, BOSS_ORDER, list_order_no)` 기준으로 정렬하고, `common/dbconnector.py`에 `record_nexon_api_token_usage`·`service/nexon_token/utils.py`에 `get_decrypted_user_tokens`·`record_token_usage` 추가 (2026-12-06)
+- [E009] `븜 help`·`븜 도움말` 개별 리다이렉트 커맨드를 `@bot.command(name="명령어", aliases=["help", "도움말"])`로 통합하고 `븜 썬데이`에 `aliases=["선데이"]` 추가, `bot_helper.py` `build_command_hint()`에서 `c.aliases` 제외 (2026-12-06)
 
 ### F: 개발 및 설정 규칙
 - [F001] 환경변수는 `env/app.env` 한 파일로 관리하고, 추가할 때 `app.env.example`도 같이 수정 (2026-10-04)

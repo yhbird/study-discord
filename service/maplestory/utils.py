@@ -2171,12 +2171,16 @@ def parse_distribution_meso(reward: str) -> int:
         return party_reward
     
 
-async def get_maple_scheduler_info(character_ocid: str) -> Dict[str, Any]:
+async def get_maple_scheduler_info(
+    character_ocid: str,
+    api_key: str | None = None,
+) -> Dict[str, Any]:
     """
     메이플스토리 캐릭터의 스케줄러 정보 조회
 
     Args:
         character_ocid (str): 캐릭터 OCID
+        api_key (str | None): 사용할 개인 Nexon Open API 키 (None이면 봇 기본 키 사용)
 
     Returns:
         Dict[str, Any]: 캐릭터 스케줄러 정보
@@ -2195,13 +2199,42 @@ async def get_maple_scheduler_info(character_ocid: str) -> Dict[str, Any]:
         if not contents:
             return None
 
-        parsed_contents: Dict[str, Any] = {}
+        # 등록 여부와 무관하게 (보스명, 주기)별로 실제 클리어한 난이도를 먼저 수집
+        cleared_boss_diff: Dict[Tuple[str, str], str] = {}
         for content in contents:
+            if content.get("type"):
+                continue
+            if str(content.get("complete_flag")).strip().lower() == "true":
+                c_name = str(content.get("content_name") or "").strip()
+                c_cycle = str(content.get("cycle") or "").strip()
+                raw_diff = str(content.get("difficulty") or "").strip().lower()
+                diff_kr = MapleStoryVars.DIFFICULT_MAP.get(raw_diff, raw_diff)
+                cleared_boss_diff.setdefault((c_name, c_cycle), diff_kr)
+
+        def _order_key(content: Dict[str, str | int | None]) -> Tuple[int, int, int]:
+            val = content.get("list_order_no")
+            try:
+                order_no = int(val) if val is not None else 0
+            except (TypeError, ValueError):
+                order_no = 0
+            if content.get("type"):
+                return (0, 0, order_no)
+            cycle = str(content.get("cycle") or "").strip()
+            cycle_order = MapleStoryVars.CONTENT_CYCLE_ORDER.get(cycle, 99)
+            c_name = str(content.get("content_name") or "").strip()
+            try:
+                boss_order = MapleStoryVars.BOSS_ORDER.index(c_name)
+            except ValueError:
+                boss_order = len(MapleStoryVars.BOSS_ORDER)
+            return (cycle_order, boss_order, order_no)
+
+        parsed_contents: Dict[str, Any] = {}
+        for content in sorted(contents, key=_order_key):
             registration_flag = str(content.get("registration_flag")).strip().lower()
             if registration_flag == "true":
-                content_name = content.get("content_name")
+                content_name = str(content.get("content_name") or "").strip()
                 if content_type := content.get("type"):
-                    parsed_contents[str(content_name).strip()] = {
+                    parsed_contents[content_name] = {
                         "type": content_type,
                         "count": content.get("now_count"),
                         "limit": content.get("max_count"),
@@ -2209,14 +2242,19 @@ async def get_maple_scheduler_info(character_ocid: str) -> Dict[str, Any]:
                     }
                 else:
                     # boss content
-                    boss_difficulty = MapleStoryVars.DIFFICULT_MAP.get(
-                        str(content.get("difficulty")).strip().lower(),""
-                    )
+                    raw_diff = str(content.get("difficulty") or "").strip().lower()
+                    boss_difficulty = MapleStoryVars.DIFFICULT_MAP.get(raw_diff, "")
                     boss_content_name = f'{boss_difficulty} {content_name}'.strip()
+                    cycle = str(content.get("cycle") or "").strip()
+                    complete_flag = str(content.get("complete_flag")).strip().lower()
+                    cleared_other_difficulty = None
+                    if complete_flag != "true":
+                        cleared_other_difficulty = cleared_boss_diff.get((content_name, cycle))
                     parsed_contents[boss_content_name] = {
                         "list_order_no": content.get("list_order_no"),
                         "cycle": content.get("cycle"),
                         "complete_flag": content.get("complete_flag"),
+                        "cleared_other_difficulty": cleared_other_difficulty,
                     }
             else:
                 continue
@@ -2224,7 +2262,8 @@ async def get_maple_scheduler_info(character_ocid: str) -> Dict[str, Any]:
 
     service_url = MaplestoryUrls.MAPLE_SCHEDULER
     request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}"
-    response_data: dict = await general_request_handler_nexon(request_url)
+    headers = {"x-nxopen-api-key": api_key} if api_key else None
+    response_data: dict = await general_request_handler_nexon(request_url, headers=headers)
 
     daily_schedule: List[Dict[str, str | int | None]] = response_data.get("daily_contents", [])
     weekly_schedule: List[Dict[str, str | int | None]] = response_data.get("weekly_contents", [])

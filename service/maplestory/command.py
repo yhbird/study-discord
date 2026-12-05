@@ -13,11 +13,14 @@ from service.maplestory.consts import MapleStoryVars
 from service.maplestory.resolver import AsyncCharacterOCIDResolver
 
 from bot_logger  import log_command, with_timeout
+from common.dbconnector import AsyncDBConnector
 from common.image import convert_image_url_into_bytes
 from common.text  import preprocess_int_with_korean
 from common.time  import kst_format_now
 from common.plot  import fp_maplestory_light, fp_maplestory_bold
 from config import COMMAND_TIMEOUT, BOT_VERSION
+from service.nexon_token.utils import (
+    get_decrypted_user_tokens, is_token_feature_available, record_token_usage)
 
 from common_exceptions.client_exceptions import *
 from common_exceptions.command_exceptions import *
@@ -1678,6 +1681,45 @@ async def maple_party_reward(ctx:commands.Context, reward:str) -> None:
     await ctx.send(embed=embed, view=dist_view)
 
 
+async def _fetch_scheduler_with_fallback(
+    db: AsyncDBConnector,
+    user_id: int,
+    character_ocid: str,
+    user_tokens: dict[str, str],
+) -> Dict[str, Any]:
+    """main → sub → 봇 기본 API 키 순서로 스케줄러 정보를 조회"""
+    candidates: list[tuple[str | None, str | None]] = [("main", user_tokens["main"])]
+    if "sub" in user_tokens:
+        candidates.append(("sub", user_tokens["sub"]))
+    candidates.append((None, None))
+
+    last_error: NexonAPIError | None = None
+    for key_index, api_key in candidates:
+        try:
+            result = await get_maple_scheduler_info(character_ocid, api_key=api_key)
+            if key_index is not None:
+                await record_token_usage(db, user_id, key_index, success=True)
+            return result
+        except MapleSchedulerNotRegistered:
+            if key_index is not None:
+                await record_token_usage(db, user_id, key_index, success=True)
+            raise
+        except (NexonAPIMaintenance, NexonAPIServiceUnavailable):
+            if key_index is not None:
+                await record_token_usage(db, user_id, key_index, success=False)
+            raise
+        except NexonAPIError as e:
+            if key_index is not None:
+                await record_token_usage(
+                    db, user_id, key_index, success=False,
+                    rate_limited=isinstance(e, NexonAPITooManyRequests),
+                )
+            last_error = e
+
+    assert last_error is not None
+    raise last_error
+
+
 @with_timeout(COMMAND_TIMEOUT)
 @log_command(alt_func_name="븜 메할일")
 async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str) -> None:
@@ -1691,6 +1733,23 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
     if ctx.message.author.bot:
         return
 
+    available, reason = is_token_feature_available(ctx.bot.db)
+    if not available:
+        if reason == "db":
+            await ctx.reply("지금은 데이터베이스에 연결되어 있지 않아서 사용할 수 없어양...")
+        else:
+            await ctx.reply("토큰 암호화 설정이 되어 있지 않아서 사용할 수 없어양... 봇 관리자에게 문의해주세양")
+        raise CommandFailure(f"Nexon token feature unavailable: {reason}")
+
+    db: AsyncDBConnector = ctx.bot.db
+    user_tokens = await get_decrypted_user_tokens(db, ctx.author.id)
+    if "main" not in user_tokens:
+        await ctx.reply(
+            "븜 메할일 기능은 본인 명의의 넥슨 계정에만 조회 가능한 API를 사용해서 개인 API 키가 필요해양!\n"
+            "먼저 `븜 넥슨토큰` 명령어로 넥슨 API 토큰을 등록해주세양!"
+        )
+        return
+
     async with ctx.typing():
         # 캐릭터 OCID 조회
         try:
@@ -1700,11 +1759,15 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
             await handle_command_error(
                 ctx, e, NEXON_API_ERROR_MESSAGES,
                 default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
+                expected=(NexonAPICharacterNotFound,),
                 character_name=character_name)
+            return
 
-        # 캐릭터 Scheduler 조회
+        # 캐릭터 Scheduler 조회 (main -> sub -> 봇 기본 API 키)
         try:
-            maple_schedule: Dict[str, Any] = await get_maple_scheduler_info(character_ocid)
+            maple_schedule: Dict[str, Any] = await _fetch_scheduler_with_fallback(
+                db, ctx.author.id, character_ocid, user_tokens
+            )
         # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
         except NexonAPIError as e:
             await handle_command_error(
@@ -1712,6 +1775,7 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
                 default=MapleErrorMessage.SCHEDULER_NOT_FOUND,
                 reply=True,
                 character_name=character_name)
+            return
 
         embed_title: str = (f"{maple_schedule.get('character_world')} 월드 "
                             f"{maple_schedule.get('character_name')} 용사님의 메할일")
@@ -1725,7 +1789,7 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
         )
 
         # 일일퀘스트 필드
-        daily_schedule: Dict[str, dict] = maple_schedule.get('daily_contents')
+        daily_schedule: Dict[str, dict] = maple_schedule.get('daily_contents') or {}
         daily_schedule_msg: str = ""
         for content_name, content_info in daily_schedule.items():
             # 몬스터파크
@@ -1747,14 +1811,15 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
                 else:
                     quest_state_text = "몰라양"
                 daily_schedule_msg += f"**• {content_name}**: {quest_state_text}\n"
-        embed_msg.add_field(
-            name="🍁 일일 퀘스트 및 컨텐츠 현황",
-            value=daily_schedule_msg,
-            inline=False
-        )
+        if daily_schedule_msg != "":
+            embed_msg.add_field(
+                name="🍁 일일 퀘스트 및 컨텐츠 현황",
+                value=daily_schedule_msg,
+                inline=False
+            )
 
         # 주간컨텐츠 필드
-        weekly_schedule: Dict[str, dict] = maple_schedule.get('weekly_contents')
+        weekly_schedule: Dict[str, dict] = maple_schedule.get('weekly_contents') or {}
         weekly_schedule_msg: str = ""
         for content_name, content_info in weekly_schedule.items():
             # 무릉도장
@@ -1787,20 +1852,49 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
                 inline=False
             )
 
-        # 주간보스 현황
-        boss_schedule: Dict[str, dict] = maple_schedule.get('boss_contents')
+        # 주간보스 현황 (미처치 보스만 출력; 다른 난이도로 처치한 보스도 제외)
+        boss_schedule: Dict[str, dict] = maple_schedule.get('boss_contents') or {}
         boos_schedule_msg: str = ""
+        has_weekly = False
+        has_monthly = False
+        uncleared_weekly = False
+        uncleared_monthly = False
+
         for boss_name, content_info in boss_schedule.items():
-            boss_cycle: str = MapleStoryVars.CONTENT_CYCLE_MAP.get(content_info.get('cycle'))
-            boss_complete_text: str = (
-                "처치완료" if content_info.get('complete_flag') == "true" else "미처치"
+            cycle = content_info.get('cycle')
+            if cycle == "bossWeekly":
+                has_weekly = True
+            elif cycle == "bossMonthly":
+                has_monthly = True
+
+            is_cleared = (
+                str(content_info.get('complete_flag')).strip().lower() == "true"
+                or bool(content_info.get('cleared_other_difficulty'))
             )
-            if boss_complete_text != "미처치":
+            if is_cleared:
                 continue
-            else:
-                boos_schedule_msg += (
-                    f"**{boss_cycle}** {boss_name}: {boss_complete_text}\n"
-                )
+
+            if cycle == "bossWeekly":
+                uncleared_weekly = True
+            elif cycle == "bossMonthly":
+                uncleared_monthly = True
+
+            boss_cycle: str = MapleStoryVars.CONTENT_CYCLE_MAP.get(cycle, "")
+            boos_schedule_msg += (
+                f"**{boss_cycle}** {boss_name}: 미처치\n"
+            )
+
+        if boss_schedule:
+            if has_weekly and has_monthly and not uncleared_weekly and not uncleared_monthly and boos_schedule_msg == "":
+                boos_schedule_msg = "월간 + 주간 보스를 모두 처치했어양!"
+            elif has_weekly and not uncleared_weekly:
+                if boos_schedule_msg == "":
+                    boos_schedule_msg = "주간 보스를 모두 처치했어양!"
+                else:
+                    boos_schedule_msg = f"주간 보스를 모두 처치했어양!\n{boos_schedule_msg}"
+            elif boos_schedule_msg == "":
+                boos_schedule_msg = "등록된 보스를 모두 처치했어양!"
+
         if boos_schedule_msg != "":
             weekly_boss_count = maple_schedule.get('weekly_boss_clear_count')
             weekly_boss_limit = maple_schedule.get('weekly_boss_clear_limit')

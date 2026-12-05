@@ -20,6 +20,7 @@ from bot import BumKkiBot
 from bot_logger import log_command, logger, with_timeout
 from config import COMMAND_TIMEOUT
 from common.dbconnector import AsyncDBConnector
+from common.time import kst_format_now
 from common_exceptions.command_exceptions import CommandFailure
 # 안내 메시지 맵은 exceptions.py로 옮기고 공통 함수 사용 (2026-10-08, Opus 5.5)
 from common_exceptions.error_message import (
@@ -154,6 +155,20 @@ class AgreementView(OwnerOnlyView):
             embed=build_manage_embed(self.owner_id, tokens), view=manage_view)
         manage_view.message = interaction.message
 
+        agreed_at_text = kst_format_now().strftime("%Y-%m-%d %H:%M:%S")
+        dm_embed = discord.Embed(
+            title="📋 개인정보 수집 및 이용 동의 확인",
+            description="넥슨 Open API 토큰 저장·이용을 위한 개인정보 수집 및 이용에 동의하셨습니다.",
+            color=discord.Color.green(),
+        )
+        dm_embed.add_field(name="동의 일시 (KST)", value=agreed_at_text, inline=False)
+        dm_embed.add_field(name="안내문 버전", value=NexonTokenVars.POLICY_VERSION, inline=False)
+        dm_embed.set_footer(text="언제든 `븜 넥슨토큰` 명령어에서 동의를 철회하고 토큰을 삭제할 수 있어양.")
+        try:
+            await interaction.user.send(embed=dm_embed)
+        except (discord.Forbidden, discord.HTTPException) as e:
+            logger.warning(f"[넥슨토큰] agreement DM failed for {self.owner_id}: {e}")
+
     @discord.ui.button(label="동의하지 않습니다", style=discord.ButtonStyle.secondary)
     async def disagree_button(self, button: Button, interaction: discord.Interaction) -> None:
         self.stop()
@@ -168,7 +183,7 @@ class TokenManageView(OwnerOnlyView):
         self.register_button.disabled = token_count >= len(NexonTokenVars.KEY_INDEXES)
         self.delete_button.disabled = token_count == 0
 
-    async def refresh(self) -> None:
+    async def refresh_panel(self) -> None:
         tokens = await utils.list_tokens(self.db, self.owner_id)
         self.sync_buttons(len(tokens))
         if self.message:
@@ -236,7 +251,7 @@ class TokenRegisterModal(Modal):
 
         await interaction.followup.send(
             f"토큰을 **{utils.key_index_label(key_index)}** 토큰으로 저장했어양!", ephemeral=True)
-        await self.panel.refresh()
+        await self.panel.refresh_panel()
 
 
 class TokenDeleteSelect(Select):
@@ -269,7 +284,7 @@ class TokenDeleteSelect(Select):
         if key_index == "main":
             notice += " 서브 토큰이 있었다면 메인 토큰으로 바뀌었어양."
         await interaction.response.edit_message(content=notice, view=None)
-        await view.panel.refresh()
+        await view.panel.refresh_panel()
 
 
 class TokenDeleteView(View):

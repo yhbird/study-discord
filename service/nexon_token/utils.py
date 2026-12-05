@@ -144,6 +144,34 @@ async def list_tokens(db: AsyncDBConnector, discord_id: int) -> list[TokenSummar
     ]
 
 
+async def get_decrypted_user_tokens(db: AsyncDBConnector, discord_id: int) -> dict[str, str]:
+    """사용자가 등록한 Nexon API 토큰을 복호화하여 {key_index: token}으로 반환"""
+    rows = await db.get_nexon_api_tokens(discord_id)
+    tokens: dict[str, str] = {}
+    for row in rows:
+        decrypted = _decrypt_token(row["api_token"])
+        if decrypted:
+            tokens[row["key_index"]] = decrypted
+    return tokens
+
+
+async def record_token_usage(
+    db: AsyncDBConnector,
+    discord_id: int,
+    key_index: str,
+    *,
+    success: bool,
+    rate_limited: bool = False,
+) -> None:
+    """토큰 사용 기록을 DB에 반영 (실패해도 명령어 흐름은 중단하지 않음)"""
+    try:
+        await db.record_nexon_api_token_usage(
+            discord_id, key_index, success=success, rate_limited=rate_limited
+        )
+    except Exception as e:
+        logger.warning(f"[넥슨토큰] failed to record token usage ({key_index}): {e}")
+
+
 async def _validate_token(token: str) -> None:
     """사용자 토큰으로 Nexon Open API를 호출해서 유효한 토큰인지 확인"""
     yesterday: str = (kst_format_now() - timedelta(days=1)).strftime("%Y-%m-%d")

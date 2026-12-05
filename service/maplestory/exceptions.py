@@ -56,7 +56,12 @@ SCHEDULER_ERROR_MESSAGES: ErrorMessageMap = {
         "캐릭터 '{character_name}'의 등록된 스케줄이 하나도 없어양!",
     NexonAPIBadRequest: (
         "캐릭터 '{character_name}'의 스케줄 조회에 실패했어양!\n"
-        "지금 일부 캐릭터가 조회가 안되는 버그가 있어양 ㅠ"),
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!"),
+    NexonAPIForbidden: (
+        "캐릭터 '{character_name}'의 스케줄 조회에 실패했어양!\n"
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!"),
 }
 
 
@@ -75,6 +80,9 @@ class MapleErrorMessage:
         "캐릭터 '{character_name}'의 코디 정보를 찾을 수 없어양!")
     ITEM_EQUIPMENT_NOT_FOUND = (
         "캐릭터 '{character_name}'의 장비 정보를 찾을 수 없어양!")
-    SCHEDULER_NOT_FOUND = "캐릭터 '{character_name}'의 스케줄 조회에 실패했어양!"
+    SCHEDULER_NOT_FOUND = (
+        "캐릭터 '{character_name}'의 스케줄 조회에 실패했어양!\n"
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!")
     PCBANG_NOTICE_NOT_FOUND = "PC방 이벤트 공지사항을 찾을 수 없어양!"
     SUNDAY_NOTICE_NOT_FOUND = "썬데이 이벤트 공지사항을 찾을 수 없어양!"
