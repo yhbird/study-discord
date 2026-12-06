@@ -117,33 +117,6 @@ async def deb_log(ctx: commands.Context[BumKkiBot], n_lines: int = 30):
     return
 
 
-# "븜 명령어" 리다이렉트
-@with_timeout(command_timeout)
-@log_command(stats=False, alt_func_name="븜 명령어 리다이렉트")
-async def deb_help_redirection(ctx: commands.Context[BumKkiBot], category: str = None):
-    """사용자에게 도움말을 리다이렉트하는 기능
-
-    Args:
-        ctx(commands.Context): 도움말 요청이 포함된 디스코드 메세지
-    """
-    # 봇 메시지 무시
-    if ctx.message.author.bot:
-        return
-
-    else:
-        # 리다이렉트 명령어 확인
-        await deb_help(ctx, category=category)
-
-        # 리다이렉트 명령어 안내
-        mention = ctx.message.author.mention
-        if category:
-            await ctx.message.channel.send(f"{mention} '븜 명령어 {category}'를 입력하세양!")
-            return
-        else:
-            await ctx.message.channel.send(f"{mention} '븜 명령어'를 입력하세양!")
-            return
-
-
 # 도움말 명령어
 @with_timeout(command_timeout)
 @log_command(alt_func_name="븜 명령어")

@@ -1862,6 +1862,8 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
 
         for boss_name, content_info in boss_schedule.items():
             cycle = content_info.get('cycle')
+            if cycle == "bossDaily":
+                continue
             if cycle == "bossWeekly":
                 has_weekly = True
             elif cycle == "bossMonthly":
@@ -1884,7 +1886,7 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
                 f"**{boss_cycle}** {boss_name}: 미처치\n"
             )
 
-        if boss_schedule:
+        if has_weekly or has_monthly:
             if has_weekly and has_monthly and not uncleared_weekly and not uncleared_monthly and boos_schedule_msg == "":
                 boos_schedule_msg = "월간 + 주간 보스를 모두 처치했어양!"
             elif has_weekly and not uncleared_weekly:
