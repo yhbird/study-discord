@@ -1,5 +1,5 @@
 # DISCORD-BOT 개발 노트
-<!-- 작성 방법: .agents/README.md "DISCORD-BOT.md 작성 요령" 참고 -->
+<!-- 작성 방법: .agents/디스코드개발협약.md "DISCORD-BOT.md 작성 요령" 참고 -->
 
 ## Category별 DISCORD-BOT 개발 및 변경사항
 
@@ -35,6 +35,10 @@
 - [E007] `nexon_api_error_handler`가 HTTP 상태보다 `error.name`을 먼저 확인, OCID resolver는 `NexonAPICharacterNotFound`만 부정 캐시 (2026-10-22)
 - [E008] `븜 메할일` 보스 출력을 `(주기 순서, BOSS_ORDER, list_order_no)` 기준으로 정렬하고, `common/dbconnector.py`에 `record_nexon_api_token_usage`·`service/nexon_token/utils.py`에 `get_decrypted_user_tokens`·`record_token_usage` 추가 (2026-12-06)
 - [E009] `븜 help`·`븜 도움말` 개별 리다이렉트 커맨드를 `@bot.command(name="명령어", aliases=["help", "도움말"])`로 통합하고 `븜 썬데이`에 `aliases=["선데이"]` 추가, `bot_helper.py` `build_command_hint()`에서 `c.aliases` 제외 (2026-12-06)
+- [E010] `docker-compose.yml`에 `flyway` 서비스(`flyway/flyway:10`, `-baselineOnMigrate=true`) 추가, `discord-bot`은 flyway 완료 후 기동, `restart-bot`에 `set -e`·작업 디렉터리 고정·flyway 컨테이너 정리 추가 (2026-12-04)
+- [E011] `NEXON_API_RPS_LIMIT`를 `config.py`로 이동(dev 5 / prd 500), 엔젤릭버스터 외형 모드명을 `일반`/`드레스업`으로 변경 (2026-12-04)
+- [E012] `븜 메할일` 스케줄 조회 실패 메시지(400/403, `SCHEDULER_NOT_FOUND`)를 개인 API 키 확인 안내로 변경, 캐릭터 없음(`NexonAPICharacterNotFound`)은 `expected`로 실패 집계 제외 (2026-12-06)
+- [E013] `븜 메할일` 보스 현황에서 일일 보스(`bossDaily`) 제외, 별칭 통합으로 미사용된 `deb_help_redirection` 삭제 (2026-12-06)
 
 ### F: 개발 및 설정 규칙
 - [F001] 환경변수는 `env/app.env` 한 파일로 관리하고, 추가할 때 `app.env.example`도 같이 수정 (2026-10-04)
@@ -44,6 +48,8 @@
 - [F005] `load_dotenv`는 `config.py`에서 한 번만 호출, 다른 모듈은 `config.py` 상수를 import (2026-10-04)
 - [F006] F001 예외: DB 컨테이너 비밀번호는 `env/db.env`로 분리, 값은 작은따옴표로 감싼다 (compose가 큰따옴표 안 `$`를 변수로 해석) (2026-10-05)
 - [F007] 명령어 안내 메시지는 서비스 `exceptions.py`에 `{예외: 메시지}` 맵으로 정의, `command.py`는 `handle_command_error`로 처리 (2026-10-08)
+- [F008] F006 보완: DB 접속 정보(`POSTGRES_USER`·`POSTGRES_DB`·`POSTGRES_PASSWORD`·`FLYWAY_SCHEMAS`)는 루트 `.env`(커밋 제외)에서 읽고, 앱 계정 비밀번호 `DB_PASSWORD_*`는 `env/db.env`에 둔다 (2026-12-04)
 
 ### 기타: 문서 작성 요령 및 규칙 변경
 - [001] DISCORD-BOT 이력 작성 규칙, 범주화 및 index 추가, 범주별 줄바꿈을 통해 가독성 확보
+- [002] AI 작업 지침 폴더를 `.claude/`에서 `.agents/`로 이동 (2026-12-04)
