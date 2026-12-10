@@ -53,13 +53,17 @@ bot.db = AsyncDBConnector(POSTGRES_DSN_ASYNC) if DB_USE or BOT_TOKEN_RUN == "dev
 # 사용자가 별칭(aliases)으로 명령어로 호출한 경우 제대로된 명령어로 안내 메세지 발송
 @bot.after_invoke
 async def warn_alias_command(ctx: commands.Context[BumKkiBot]):
+    """별칭(aliases)으로 명령어를 호출한 사용자에게 대표 명령어 사용을 안내합니다.
+
+    서버 별명(nick) 미설정 시 None이 출력되지 않도록 display_name을 사용합니다. (2026-12-09, Gemini 4 Hydrogen)
+    """
     if ctx.command and ctx.command.name != ctx.invoked_with:
         # SECRET_COMMAND 제외
         if ctx.command.name in SECRET_COMMANDS:
             return
         else:
             await ctx.send(
-                f"{ctx.message.author.nick}님 `{ctx.command.name}` 명령어를 사용해주세양!",
+                f"{ctx.message.author.display_name}님 `{ctx.command.name}` 명령어를 사용해주세양!",
                 reference=ctx.message
             )
             return
