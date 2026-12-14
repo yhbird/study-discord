@@ -1467,11 +1467,28 @@ def _parse_equipment_slots_map(
     return slots_map
 
 
+def _normalize_title_slot(title_obj: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """item-equipment 응답의 title 객체를 장비 슬롯 형식으로 변환합니다. (2026-12-14, Gemini 4 Carbon)"""
+    if not isinstance(title_obj, dict):
+        return None
+    t_name: str = str(title_obj.get("title_name") or "").strip()
+    t_icon: str = str(
+        title_obj.get("title_icon") or title_obj.get("title_shape_icon") or ""
+    ).strip()
+    if not t_name and not t_icon:
+        return None
+    return {
+        "item_equipment_slot": "칭호",
+        "item_name": t_name,
+        "item_icon": t_icon,
+    }
+
+
 async def get_item_equipment_presets_info(
         character_ocid: str,
         date_param: Optional[str] = None,
     ) -> Dict[str, Any]:
-    """캐릭터의 현재 장착 장비 및 1~3번 프리셋 장비 정보를 모두 파싱하는 함수 (2026-12-14, Gemini 4 Carbon)
+    """캐릭터의 현재 장착 장비(칭호 포함) 및 1~3번 프리셋 장비 정보를 모두 파싱하는 함수 (2026-12-14, Gemini 4 Carbon)
 
     Args:
         character_ocid (str): 메이플스토리 캐릭터 OCID
@@ -1500,6 +1517,9 @@ async def get_item_equipment_presets_info(
 
     base_list: List[Dict[str, Any]] = response_data.get("item_equipment") or []
     base_slots = _parse_equipment_slots_map(base_list)
+    base_title_slot = _normalize_title_slot(response_data.get("title"))
+    if base_title_slot is not None:
+        base_slots["칭호"] = base_title_slot
 
     presets: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {}
     available_presets: Dict[str, bool] = {}
@@ -1511,15 +1531,23 @@ async def get_item_equipment_presets_info(
             continue
 
         p_list: List[Dict[str, Any]] = response_data.get(f"item_equipment_preset_{p_idx}") or []
+        p_title_raw = (
+            response_data.get(f"title_preset{p_idx}")
+            or response_data.get(f"title_preset_{p_idx}")
+        )
+        p_title_slot = _normalize_title_slot(p_title_raw) or base_title_slot
+
         if not p_list:
             presets[p_idx] = _parse_equipment_slots_map([])
             available_presets[p_idx] = False
             continue
 
         parsed_p_slots = _parse_equipment_slots_map(p_list)
-        # 훈장 등 프리셋 교체 대상이 아닌 공통 장착 슬롯 보충
+        # 훈장, 칭호 등 프리셋 미지정 시 공통 장착 슬롯 보충
         if parsed_p_slots.get("훈장") is None and base_slots.get("훈장") is not None:
             parsed_p_slots["훈장"] = base_slots["훈장"]
+        if p_title_slot is not None:
+            parsed_p_slots["칭호"] = p_title_slot
         presets[p_idx] = parsed_p_slots
         available_presets[p_idx] = True
 
@@ -1528,6 +1556,99 @@ async def get_item_equipment_presets_info(
         "presets": presets,
         "available_presets": available_presets,
     }
+
+
+async def get_android_equipment_presets_info(
+        character_ocid: str,
+        date_param: Optional[str] = None,
+    ) -> Dict[str, Optional[Dict[str, Any]]]:
+    """캐릭터의 장착 안드로이드 및 1~3번 프리셋 안드로이드 정보를 조회합니다. (2026-12-14, Gemini 4 Carbon)"""
+    service_url = MaplestoryUrls.ANDROID_EQUIPMENT
+    if date_param is not None and isinstance(date_param, str):
+        request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}&date={date_param}"
+    else:
+        request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}"
+
+    try:
+        response_data: dict = await general_request_handler_nexon(request_url)
+    except (NexonAPIGameMaintenance, NexonAPIServiceMaintenance):
+        raise
+    except NexonAPIError:
+        return {"1": None, "2": None, "3": None}
+
+    def _to_slot(obj: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not isinstance(obj, dict):
+            return None
+        a_name: str = str(obj.get("android_name") or "").strip()
+        a_icon: str = str(obj.get("android_icon") or "").strip()
+        if not a_name and not a_icon:
+            return None
+        return {
+            "item_equipment_slot": "안드로이드",
+            "item_name": a_name,
+            "item_icon": a_icon,
+        }
+
+    base_android = _to_slot(response_data)
+    result: Dict[str, Optional[Dict[str, Any]]] = {}
+    for p_idx in ("1", "2", "3"):
+        preset_android = _to_slot(response_data.get(f"android_preset_{p_idx}"))
+        result[p_idx] = preset_android or base_android
+    return result
+
+
+async def get_ring_reserve_equipment_info(
+        character_ocid: str,
+        date_param: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+    """캐릭터의 예비 특수 반지(서브 시드링) 장착 정보를 조회합니다. (2026-12-14, Gemini 4 Carbon)"""
+    service_url = MaplestoryUrls.RING_RESERVE_EQUIPMENT
+    if date_param is not None and isinstance(date_param, str):
+        request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}&date={date_param}"
+    else:
+        request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}"
+
+    try:
+        response_data: dict = await general_request_handler_nexon(request_url)
+    except (NexonAPIGameMaintenance, NexonAPIServiceMaintenance):
+        raise
+    except NexonAPIError:
+        return None
+
+    if not isinstance(response_data, dict):
+        return None
+    r_name: str = str(response_data.get("special_ring_reserve_name") or "").strip()
+    r_icon: str = str(response_data.get("special_ring_reserve_icon") or "").strip()
+    if not r_name and not r_icon:
+        return None
+    try:
+        r_level = int(response_data.get("special_ring_reserve_level") or 0)
+    except (TypeError, ValueError):
+        r_level = 0
+    return {
+        "item_equipment_slot": "예비 특수 반지",
+        "item_name": r_name,
+        "item_icon": r_icon,
+        "special_ring_level": r_level,
+    }
+
+
+def format_combat_power_short(battle_power: str | int | None) -> str:
+    """전투력을 장비창 하단 표시용 축약 문자열(5400만, 1.40억, 12.34억 등)로 변환합니다. (2026-12-14, Gemini 4 Carbon)"""
+    if battle_power in (None, "", "알수없음", "알 수 없음", "몰라양"):
+        return "-"
+    try:
+        val = int(str(battle_power).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return "-"
+    if val < 0:
+        return "-"
+    if val >= 100_000_000:
+        truncated_eok = (val // 1_000_000) / 100
+        return f"{truncated_eok:.2f}억"
+    if val >= 10_000:
+        return f"{val // 10_000}만"
+    return f"{val:,}"
 
 
 def has_exceptional_enhancement(slot_data: Optional[Dict[str, Any]]) -> bool:
@@ -2336,17 +2457,39 @@ async def generate_cordinate_collection_image(collection: List[Tuple[str, str]],
     return buffer
 
 
+def _fit_text_font(
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        font_path: str,
+        max_size: int,
+        min_size: int,
+        max_width: int,
+    ) -> Tuple[ImageFont.FreeTypeFont | ImageFont.ImageFont, Tuple[int, int, int, int]]:
+    """지정된 최대 가로폭(max_width) 안에 들어오도록 폰트 크기를 자동 조정합니다. (2026-12-14, Gemini 4 Carbon)"""
+    size = max_size
+    while size > min_size:
+        font = ImageTools.load_font(font_path, size)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return font, bbox
+        size -= 1
+    font = ImageTools.load_font(font_path, min_size)
+    return font, draw.textbbox((0, 0), text, font=font)
+
+
 def _render_equipment_board_sync(
         equipment_slots: Dict[str, Optional[Dict[str, Any]]],
         icon_bytes_by_slot: Dict[str, Optional[bytes]],
         character_image_bytes: Optional[bytes],
         preset_no: str,
+        character_meta: Optional[Dict[str, str]] = None,
     ) -> bytes:
     """2배율(594x636) 메이플스토리 장비창 이미지를 Pillow로 동기 합성합니다. (2026-12-14, Gemini 4 Carbon)"""
     cfg = MapleEquipmentViewerConfig
     s: int = cfg.RENDER_SCALE
     canvas_w: int = cfg.VIEWER_WIDTH * s
     canvas_h: int = cfg.VIEWER_HEIGHT * s
+    meta = character_meta or {}
 
     # 1) 배경 캔버스 초기화
     if os.path.exists(cfg.VIEWER_BG_PATH):
@@ -2377,6 +2520,8 @@ def _render_equipment_board_sync(
     font_header = ImageTools.load_font(cfg.TITLE_FONT_PATH, 10 * s)
     font_star_header = ImageTools.load_font(cfg.TITLE_FONT_PATH, 10 * s)
     font_slot_star = ImageTools.load_font(cfg.TITLE_FONT_PATH, 8 * s)
+    font_seed_lv = ImageTools.load_font(cfg.TITLE_FONT_PATH, max(10, int(6.5 * s)))
+    font_soul_amp = ImageTools.load_font(cfg.TITLE_FONT_PATH, max(11, int(7 * s)))
 
     draw.text(
         (12 * s, 8 * s),
@@ -2403,18 +2548,30 @@ def _render_equipment_board_sync(
         fill=cfg.COLOR_STARFORCE_TEXT,
     )
 
-    # 2) 중앙 캐릭터 발판 및 캐릭터 아바타 이미지 합성 (슬롯보다 먼저 렌더링)
+    # 2) 중앙 캐릭터 정보 영역 (상단 칭호·서브 시드링 2칸 바로 아래: y=82..256)
+    center_x_mid: int = int(148.5 * s)
+    center_inner_max_w: int = 83 * s
+
     chara_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     chara_draw = ImageDraw.Draw(chara_overlay)
     chara_draw.rounded_rectangle(
-        [105 * s, 40 * s, 192 * s, 250 * s],
+        [104 * s, 82 * s, 193 * s - 1, 256 * s - 1],
         radius=6 * s,
         fill=cfg.COLOR_CHARA_BOX_BG,
         outline=cfg.COLOR_CHARA_BOX_BORDER,
         width=max(1, s),
     )
+    # 하단 전투력 서브 박스 (y=216..253)
+    chara_draw.rounded_rectangle(
+        [107 * s, 216 * s, 190 * s - 1, 253 * s - 1],
+        radius=4 * s,
+        fill=cfg.COLOR_CP_BOX_BG,
+        outline=cfg.COLOR_CP_BOX_BORDER,
+        width=max(1, s),
+    )
     canvas = Image.alpha_composite(canvas, chara_overlay)
 
+    # 캐릭터 스탠딩 이미지 (투명 여백 크롭 후 y=84..178 영역 중앙 배치)
     chara_img: Optional[Image.Image] = None
     if character_image_bytes:
         try:
@@ -2428,24 +2585,84 @@ def _render_equipment_board_sync(
             chara_img = None
 
     if chara_img is not None:
-        target_chara_size: int = 132 * s
-        cw, ch = chara_img.size
+        alpha_bbox = chara_img.getchannel("A").getbbox()
+        cropped_chara = chara_img.crop(alpha_bbox) if alpha_bbox else chara_img
+        cw, ch = cropped_chara.size
         if cw > 0 and ch > 0:
-            scale_c = min(target_chara_size / cw, target_chara_size / ch)
-            nw, nh = max(1, int(cw * scale_c)), max(1, int(ch * scale_c))
-            resized_chara = chara_img.resize((nw, nh), resample=Image.Resampling.LANCZOS)
-            cx = int(148.5 * s) - (nw // 2)
-            cy = int(152 * s) - (nh // 2)
+            max_chara_w: int = 83 * s
+            max_chara_h: int = 90 * s
+            scale_c = min(max_chara_w / cw, max_chara_h / ch, float(s) * 1.2)
+            nw = max(1, int(cw * scale_c))
+            nh = max(1, int(ch * scale_c))
+            resized_chara = cropped_chara.resize((nw, nh), resample=Image.Resampling.LANCZOS)
+            cx = center_x_mid - (nw // 2)
+            cy = int(131 * s) - (nh // 2)
             chara_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             chara_layer.paste(resized_chara, (cx, cy), resized_chara)
             canvas = Image.alpha_composite(canvas, chara_layer)
+
+    draw = ImageDraw.Draw(canvas)
+
+    # 캐릭터 발 밑 텍스트 1: "Lv. {레벨} {이름}"
+    name_line: str = meta.get("level_name_text", "").strip()
+    if name_line:
+        f_name, nb = _fit_text_font(
+            draw, name_line, cfg.TITLE_FONT_PATH,
+            max_size=max(12, int(7.5 * s)), min_size=10, max_width=center_inner_max_w,
+        )
+        nw_txt = nb[2] - nb[0]
+        draw.text(
+            (center_x_mid - nw_txt // 2 - nb[0], int(181 * s) - nb[1]),
+            name_line,
+            font=f_name,
+            fill=cfg.COLOR_CHARA_NAME_TEXT,
+        )
+
+    # 캐릭터 발 밑 텍스트 2: "{직업} ({N}차 전직)"
+    job_line: str = meta.get("job_text", "").strip()
+    if job_line:
+        f_job, jb = _fit_text_font(
+            draw, job_line, cfg.BASIC_FONT_PATH,
+            max_size=max(11, int(6.5 * s)), min_size=9, max_width=center_inner_max_w,
+        )
+        jw_txt = jb[2] - jb[0]
+        draw.text(
+            (center_x_mid - jw_txt // 2 - jb[0], int(198 * s) - jb[1]),
+            job_line,
+            font=f_job,
+            fill=cfg.COLOR_CHARA_JOB_TEXT,
+        )
+
+    # 하단 전투력 박스 텍스트 ("전투력" + 줄바꿈 "{전투력 숫자}")
+    cp_label = "전투력"
+    f_cp_lbl = ImageTools.load_font(cfg.BASIC_FONT_PATH, max(11, int(6.5 * s)))
+    cpl_b = draw.textbbox((0, 0), cp_label, font=f_cp_lbl)
+    cpl_w = cpl_b[2] - cpl_b[0]
+    draw.text(
+        (center_x_mid - cpl_w // 2 - cpl_b[0], int(220 * s) - cpl_b[1]),
+        cp_label,
+        font=f_cp_lbl,
+        fill=cfg.COLOR_CP_LABEL_TEXT,
+    )
+
+    cp_val_text: str = meta.get("combat_power_text", "-") or "-"
+    f_cp_val, cpv_b = _fit_text_font(
+        draw, cp_val_text, cfg.TITLE_FONT_PATH,
+        max_size=max(14, int(9.5 * s)), min_size=11, max_width=76 * s,
+    )
+    cpv_w = cpv_b[2] - cpv_b[0]
+    draw.text(
+        (center_x_mid - cpv_w // 2 - cpv_b[0], int(235 * s) - cpv_b[1]),
+        cp_val_text,
+        font=f_cp_val,
+        fill=cfg.COLOR_CP_VALUE_TEXT,
+    )
 
     # 역방향 키 매핑: SLOT_POSITIONS 영문 키 -> API 슬롯 한글명
     key_to_api_slot: Dict[str, str] = {
         pos_key: api_slot for api_slot, pos_key in cfg.API_SLOT_TO_KEY.items()
     }
 
-    draw = ImageDraw.Draw(canvas)
     icon_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     badge_overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     badge_draw = ImageDraw.Draw(badge_overlay)
@@ -2453,7 +2670,7 @@ def _render_equipment_board_sync(
     sz: int = cfg.SLOT_BG_SIZE * s
     icon_box_sz: int = cfg.SLOT_SIZE * s
 
-    # 3) 25개 슬롯 배경 및 아이콘 배치
+    # 3) 27개 슬롯(칭호·서브 시드링 포함) 배경 및 아이콘 배치
     for slot_key, (lx, ly) in cfg.SLOT_POSITIONS.items():
         px: int = lx * s
         py: int = ly * s
@@ -2474,7 +2691,6 @@ def _render_equipment_board_sync(
         if not slot_data:
             continue
 
-        # 아이콘 리사이즈 및 중앙 정렬 배치
         raw_icon: Optional[bytes] = icon_bytes_by_slot.get(api_slot_name or "")
         if raw_icon:
             try:
@@ -2497,8 +2713,8 @@ def _render_equipment_board_sync(
     canvas = Image.alpha_composite(canvas, icon_layer)
     draw = ImageDraw.Draw(canvas)
 
-    # 4) 슬롯별 잠재/에디 줄무늬, 익셉셔널 빨간 테두리, 스타포스, 주문서 마커 렌더링
-    stripe_h: int = max(2, int(1.5 * s))  # 2배율에서 3px 두께
+    # 4) 슬롯별 줄무늬, 테두리(익셉셔널/소울잠재), 스타포스, 주문서 마커, 시드링 레벨, 소울 증폭 단계 렌더링
+    stripe_h: int = max(2, int(1.5 * s))
     stripe_pad_x: int = 3 * s
 
     for slot_key, (lx, ly) in cfg.SLOT_POSITIONS.items():
@@ -2530,7 +2746,9 @@ def _render_equipment_board_sync(
                 fill=cfg.GRADE_COLORS[adi_code],
             )
 
-        # 익셉셔널 강화 여부: 빨간 테두리
+        # 외곽 테두리: 익셉셔널 강화(빨간색) 또는 무기 소울 잠재능력 등급 색상
+        soul_pot_kr: str = str(slot_data.get("soul_potential_grade") or "").strip()
+        soul_pot_code: Optional[str] = cfg.POTENTIAL_GRADE_MAP.get(soul_pot_kr)
         if has_exceptional_enhancement(slot_data):
             draw.rounded_rectangle(
                 [px + 1, py + 1, px + sz - 2, py + sz - 2],
@@ -2538,8 +2756,15 @@ def _render_equipment_board_sync(
                 outline=cfg.COLOR_EXCEPTIONAL_BORDER,
                 width=max(2, int(1.8 * s)),
             )
+        elif slot_key == "WEAPON" and soul_pot_code and soul_pot_code in cfg.GRADE_COLORS:
+            draw.rounded_rectangle(
+                [px + 1, py + 1, px + sz - 2, py + sz - 2],
+                radius=4 * s,
+                outline=cfg.GRADE_COLORS[soul_pot_code],
+                width=max(2, int(1.8 * s)),
+            )
 
-        # 좌상단 스타포스 배지 (반투명 검정 배경 + 노란색 텍스트)
+        # 좌상단 스타포스 배지
         try:
             star_val = int(slot_data.get("starforce") or 0)
         except (TypeError, ValueError):
@@ -2568,7 +2793,7 @@ def _render_equipment_board_sync(
                 fill=cfg.COLOR_STARFORCE_TEXT,
             )
 
-        # 우상단 주문서 강화 가능(잔여/복구 횟수 존재) 미니 두루마리 마커
+        # 우상단 주문서 강화 가능 미니 두루마리 마커
         if has_scroll_upgrade_available(slot_data):
             mw = int(10.5 * s)
             mh = int(10.5 * s)
@@ -2595,6 +2820,65 @@ def _render_equipment_board_sync(
                 fill=cfg.COLOR_SCROLL_BADGE_INK,
             )
 
+        # 좌하단 시드링(특수 스킬 반지 & 서브 시드링) 레벨 표시 (예: Lv4, Lv5, Lv6)
+        try:
+            ring_lv = int(slot_data.get("special_ring_level") or 0)
+        except (TypeError, ValueError):
+            ring_lv = 0
+
+        if ring_lv > 0:
+            lv_text = f"Lv{ring_lv}"
+            lb = badge_draw.textbbox((0, 0), lv_text, font=font_seed_lv)
+            ltw = lb[2] - lb[0]
+            lth = lb[3] - lb[1]
+            lpad_x = int(2 * s)
+            lpad_y = int(1.3 * s)
+            lx0 = px + 2 * s
+            ly1 = py + sz - 2 * s
+            ly0 = ly1 - (lth + lpad_y * 2)
+            lx1 = lx0 + ltw + lpad_x * 2
+            badge_draw.rounded_rectangle(
+                [lx0, ly0, lx1, ly1],
+                radius=max(2, int(2 * s)),
+                fill=cfg.COLOR_SEED_RING_BG,
+            )
+            badge_draw.text(
+                (lx0 + lpad_x - lb[0], ly0 + lpad_y - lb[1]),
+                lv_text,
+                font=font_seed_lv,
+                fill=cfg.COLOR_SEED_RING_TEXT,
+            )
+
+        # 무기 좌하단 소울 증폭 단계 (적갈색 동그라미 + 단계 숫자 1~4)
+        if slot_key == "WEAPON":
+            try:
+                amp_step = int(slot_data.get("soul_potential_amplified_grade") or 0)
+            except (TypeError, ValueError):
+                amp_step = 0
+
+            if amp_step > 0:
+                diam = int(11 * s)
+                cx0 = px + 2 * s
+                cy0 = py + sz - int(18 * s)
+                cx1 = cx0 + diam
+                cy1 = cy0 + diam
+                badge_draw.ellipse(
+                    [cx0, cy0, cx1, cy1],
+                    fill=cfg.COLOR_SOUL_AMP_BG,
+                    outline=cfg.COLOR_SOUL_AMP_BORDER,
+                    width=max(1, s // 2 + 1),
+                )
+                step_str = str(amp_step)
+                ab = badge_draw.textbbox((0, 0), step_str, font=font_soul_amp)
+                atw = ab[2] - ab[0]
+                ath = ab[3] - ab[1]
+                badge_draw.text(
+                    (cx0 + (diam - atw) // 2 - ab[0], cy0 + (diam - ath) // 2 - ab[1]),
+                    step_str,
+                    font=font_soul_amp,
+                    fill=cfg.COLOR_SOUL_AMP_TEXT,
+                )
+
     canvas = Image.alpha_composite(canvas, badge_overlay)
 
     output = io.BytesIO()
@@ -2607,6 +2891,7 @@ async def generate_item_equipment_image(
         preset_no: int | str = 1,
         character_image_url: Optional[str] = None,
         character_image_bytes: Optional[bytes] = None,
+        character_meta: Optional[Dict[str, str]] = None,
     ) -> io.BytesIO:
     """메이플스토리 장착 장비창 2배율 이미지를 비동기로 생성합니다. (2026-12-14, Gemini 4 Carbon)
 
@@ -2615,6 +2900,7 @@ async def generate_item_equipment_image(
         preset_no (int | str, optional): 표시할 프리셋 번호. Defaults to 1.
         character_image_url (Optional[str], optional): 캐릭터 아바타 이미지 URL. Defaults to None.
         character_image_bytes (Optional[bytes], optional): 미리 다운로드한 캐릭터 이미지 바이트.
+        character_meta (Optional[Dict[str, str]], optional): 중앙 하단 레벨·이름, 직업, 전투력 문자열.
 
     Returns:
         io.BytesIO: PNG 포맷의 장비창 이미지 버퍼
@@ -2648,6 +2934,7 @@ async def generate_item_equipment_image(
         icon_bytes_by_slot,
         chara_bytes,
         str(preset_no),
+        character_meta,
     )
     buffer = io.BytesIO(png_bytes)
     buffer.seek(0)
@@ -2672,6 +2959,7 @@ class EquipmentPresetViewer(View):
             initial_image_bytes: bytes,
             image_filename_prefix: str,
             character_image_bytes: Optional[bytes],
+            character_meta: Optional[Dict[str, str]],
             requester: discord.abc.User,
             timeout: int = 600,
         ) -> None:
@@ -2684,6 +2972,7 @@ class EquipmentPresetViewer(View):
         self.cached_images: Dict[str, bytes] = {current_preset_no: initial_image_bytes}
         self.image_filename_prefix: str = image_filename_prefix
         self.character_image_bytes: Optional[bytes] = character_image_bytes
+        self.character_meta: Optional[Dict[str, str]] = character_meta
         self.view_owner: discord.abc.User = requester
         self.render_lock: asyncio.Lock = asyncio.Lock()
         self.message: Optional[discord.Message] = None
@@ -2769,6 +3058,7 @@ class EquipmentPresetViewer(View):
                         equipment_slots=self.presets_slots[preset_no],
                         preset_no=preset_no,
                         character_image_bytes=self.character_image_bytes,
+                        character_meta=self.character_meta,
                     )
                     self.cached_images[preset_no] = img_buf.getvalue()
                     img_buf.close()

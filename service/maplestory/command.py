@@ -1518,20 +1518,31 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         character_name (str): 캐릭터 이름
 
     Notes:
-        - 텍스트 메세지: 캐릭터 요약, 적용 중인 세트효과(디스코드 기본 불릿), 잔여 주문서 강화 가능 여부 안내
-        - 2배율 장비창 이미지: 스타포스(좌상단), 주문서 강화 가능 마커(우상단), 익셉셔널(빨간 테두리), 잠재/에디 등급(하단 2줄 줄무늬)
+        - 텍스트 메세지: 생성일, 길드, 적용 중인 세트효과(디스코드 기본 불릿), 잔여 주문서 강화 가능 여부 안내
+        - 2배율 장비창 이미지: 칭호·서브 시드링·안드로이드 포함 27슬롯, 스타포스, 주문서 마커, 익셉셔널/소울잠재 테두리,
+          시드링 특수 스킬 레벨(Lv1~Lv6), 무기 소울 증폭 단계 원형 배지, 중앙 레벨·닉네임·직업·전투력 렌더링
         - 하단 버튼으로 1~3번 장비 프리셋 전환 지원 (10분 유지)
     """
     if ctx.message.author.bot:
         return
 
-    # 캐릭터 OCID, Basic, 장착 장비(프리셋 포함), 세트효과 정보 병렬 조회 (2026-12-14, Gemini 4 Carbon)
+    # 캐릭터 기본/스탯/장비(프리셋·칭호)/세트효과/안드로이드/예비 특수 반지 병렬 조회 (2026-12-14, Gemini 4 Carbon)
     try:
         character_ocid: str = await ocid_resolver.resolve(character_name)
-        basic_info, presets_info, set_effect_info = await asyncio.gather(
+        (
+            basic_info,
+            stat_info,
+            presets_info,
+            set_effect_info,
+            android_presets,
+            ring_reserve_slot,
+        ) = await asyncio.gather(
             get_basic_info(character_ocid),
+            get_stat_info(character_ocid),
             get_item_equipment_presets_info(character_ocid),
             get_set_effect_info(character_ocid),
+            get_android_equipment_presets_info(character_ocid),
+            get_ring_reserve_equipment_info(character_ocid),
         )
     # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
     except NexonAPIError as e:
@@ -1555,6 +1566,18 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
     character_level = basic_info.get("character_level", "몰라양")
     character_job: str = basic_info.get("character_job", "알수없음")
     character_gender: str = basic_info.get("character_gender", "기타")
+    character_guild_name: str = basic_info.get("character_guild_name") or "길드가 없어양!"
+
+    character_date_create: str = basic_info.get("character_date_create") or "알수없음"
+    if character_date_create not in ("알수없음", "알 수 없음", ""):
+        create_ymd = character_date_create.split("T")[0].split("-")
+        character_date_create_str: str = (
+            f"{int(create_ymd[0])}년 "
+            f"{int(create_ymd[1])}월 "
+            f"{int(create_ymd[2])}일"
+        )
+    else:
+        character_date_create_str = "몰라양"
 
     available_presets: Dict[str, bool] = presets_info.get("available_presets", {})
     if not any(available_presets.values()):
@@ -1563,6 +1586,23 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
 
     current_preset_no: str = str(presets_info.get("current_preset_no") or "1")
     presets_slots: Dict[str, Dict[str, Any]] = presets_info.get("presets", {})
+
+    # 활성 프리셋에 안드로이드 및 예비 특수 반지(서브 시드링) 슬롯 병합
+    for p_no in ("1", "2", "3"):
+        if not available_presets.get(p_no, False):
+            continue
+        p_slots_ref = presets_slots[p_no]
+        if android_presets.get(p_no) is not None:
+            p_slots_ref["안드로이드"] = android_presets[p_no]
+        if ring_reserve_slot is not None:
+            p_slots_ref["예비 특수 반지"] = ring_reserve_slot
+
+    battle_power_raw = stat_info.get("stat_battle_power") if stat_info else None
+    character_meta: Dict[str, str] = {
+        "level_name_text": f"Lv. {character_level} {character_name}",
+        "job_text": character_job,
+        "combat_power_text": format_combat_power_short(battle_power_raw),
+    }
 
     character_image: str = basic_info.get("character_image") or ""
     character_image_url: Optional[str] = (
@@ -1585,8 +1625,9 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
     maple_scouter_url: str = f"https://maplescouter.com/info?name={quote(character_name)}"
     set_bullets_text: str = format_set_effect_bullets(set_effect_info)
     embed_footer: str = (
-        "빨간 테두리: 익셉셔널 ｜ 하단 줄무늬: 잠재(위)·에디(아래) ｜ 우상단 두루마리: 주문서 강화 가능\n"
-        "아래 버튼으로 다른 프리셋을 볼 수 있어양! (10분 동안 사용 가능) · Data Based on Nexon Open API"
+        "빨간 테두리: 익셉셔널 ｜ 무기 테두리·원형 숫자: 소울 잠재·증폭 단계 ｜ 우상단 두루마리: 주문서 강화 가능\n"
+        "아래 버튼으로 다른 프리셋을 볼 수 있어양! (10분 동안 사용 가능)\n"
+        "Data Based on Nexon Open API"
     )
 
     embeds: Dict[str, discord.Embed] = {}
@@ -1609,7 +1650,8 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         )
         embed_description: str = (
             f"[🔗 환산 사이트 이동]({maple_scouter_url})\n"
-            f"**레벨/직업:** Lv.{character_level} {character_job}\n\n"
+            f"**생성일:** {character_date_create_str}\n"
+            f"**길드:** {character_guild_name}\n\n"
             f"**{set_header}**\n"
             f"{set_bullets_text}"
             f"{scroll_notice}"
@@ -1630,6 +1672,7 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         equipment_slots=presets_slots[current_preset_no],
         preset_no=current_preset_no,
         character_image_bytes=character_image_bytes,
+        character_meta=character_meta,
     )
     initial_bytes: bytes = initial_buf.getvalue()
     initial_buf.close()
@@ -1646,6 +1689,7 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         initial_image_bytes=initial_bytes,
         image_filename_prefix=filename_prefix,
         character_image_bytes=character_image_bytes,
+        character_meta=character_meta,
         requester=ctx.author,
         timeout=600,
     )

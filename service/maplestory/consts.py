@@ -74,6 +74,8 @@ class MaplestoryUrls:
     STAT_INFO = "/maplestory/v1/character/stat"
     ITEM_EQUIPMENT = "/maplestory/v1/character/item-equipment"
     SET_EFFECT = "/maplestory/v1/character/set-effect"  # 적용 세트효과 조회 엔드포인트 추가 (2026-12-14, Gemini 4 Carbon)
+    ANDROID_EQUIPMENT = "/maplestory/v1/character/android-equipment"  # 안드로이드 조회 추가 (2026-12-14, Gemini 4 Carbon)
+    RING_RESERVE_EQUIPMENT = "/maplestory/v1/character/ring-reserve-skill-equipment"  # 예비 특수 반지 조회 추가 (2026-12-14, Gemini 4 Carbon)
     CASH_EQUIPMENT = "/maplestory/v1/character/cashitem-equipment"
     BEAUTY_EQUIPMENT = "/maplestory/v1/character/beauty-equipment"
     MAPLE_SCHEDULER = "/maplestory/v1/scheduler/character-state"
@@ -110,11 +112,12 @@ class MapleCodiHistoryConfig(ImageBaseConfig):
 class MapleEquipmentViewerConfig(ImageBaseConfig):
     """캐릭터 장착 장비 이미지 처리에 필요한 설정 클래스"""
     # 좌표 설정
-    START_X_LEFT   : int =  13 # 좌측 아이템 그룹 시작 좌표
-    START_X_RIGHT  : int = 195 # 우측 아이템 그룹 시작 좌표, 캐릭터 표시 부분 skip
-    START_X_CENTER : int =  80 # 무보엠(무기, 보조무기, 엠블럼) 표시
-    START_Y_TOP    : int =  35 # 맨 윗줄 Y 좌표
-    START_Y_CENTER : int = 260 # 무보엠 Y 좌표
+    START_X_LEFT       : int =  13 # 좌측 아이템 그룹 시작 좌표
+    START_X_RIGHT      : int = 195 # 우측 아이템 그룹 시작 좌표, 캐릭터 표시 부분 skip
+    START_X_CENTER     : int =  80 # 무보엠(무기, 보조무기, 엠블럼) 표시
+    START_X_CENTER_TOP : int = 104 # 중앙 상단 칭호·서브 시드링 2칸 시작 좌표 (2026-12-14, Gemini 4 Carbon)
+    START_Y_TOP        : int =  35 # 맨 윗줄 Y 좌표
+    START_Y_CENTER     : int = 260 # 무보엠 Y 좌표
 
     # 크기 및 렌더링 배율 설정 (2배율 렌더링 상수 추가: 2026-12-14, Gemini 4 Carbon)
     RENDER_SCALE  : int =   2
@@ -146,6 +149,17 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
     COLOR_SCROLL_BADGE_BG    = (255, 243, 205, 240)  # 주문서 강화 가능 마커 배경
     COLOR_SCROLL_BADGE_LINE  = (217, 119,   6, 255)  # 주문서 강화 가능 마커 테두리
     COLOR_SCROLL_BADGE_INK   = (180,  83,   9, 255)  # 주문서 강화 가능 마커 속지 선
+    COLOR_SEED_RING_TEXT     = (255, 232, 120, 255)  # 시드링 특수 스킬 레벨 텍스트
+    COLOR_SEED_RING_BG       = (  0,   0,   0, 195)  # 시드링 특수 스킬 레벨 배경
+    COLOR_SOUL_AMP_BG        = (150,  45,  35, 245)  # 무기 소울 증폭 단계 적갈색 원 배경
+    COLOR_SOUL_AMP_BORDER    = (225, 115,  90, 255)  # 무기 소울 증폭 단계 원 테두리
+    COLOR_SOUL_AMP_TEXT      = (255, 245, 230, 255)  # 무기 소울 증폭 단계 숫자
+    COLOR_CHARA_NAME_TEXT    = (242, 244, 248, 255)  # 중앙 하단 레벨·닉네임 텍스트
+    COLOR_CHARA_JOB_TEXT     = (180, 188, 204, 255)  # 중앙 하단 직업·전직차수 텍스트
+    COLOR_CP_BOX_BG          = ( 26,  24,  32, 215)  # 전투력 박스 배경
+    COLOR_CP_BOX_BORDER      = (212, 160,  72, 160)  # 전투력 박스 금빛 테두리
+    COLOR_CP_LABEL_TEXT      = (215, 195, 155, 255)  # 전투력 상단 라벨 텍스트
+    COLOR_CP_VALUE_TEXT      = (255, 212,  75, 255)  # 전투력 숫자 강조 텍스트
 
     # 등급별 색상: 인게임 표준 잠재능력 등급 색상으로 RGB 수정 (2026-12-14, Gemini 4 Carbon)
     GRADE_COLORS: Dict[str, Tuple[int, int, int, int]] = {
@@ -176,6 +190,8 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
         "귀고리": "EARRING",
         "펜던트2": "PENDANT2",
         "펜던트": "PENDANT1",
+        "칭호": "TITLE",
+        "예비 특수 반지": "SUB_RING",
         "무기": "WEAPON",
         "보조무기": "SUB_WEAPON",
         "엠블렘": "EMBLEM",
@@ -196,6 +212,7 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
     VIEWER_BG_PATH = "./assets/image/equipment_viewer_bg.png"
     PLACEHOLDER_IMAGE_PATH = "./assets/image/maple_chara_placeholder.png"
     TITLE_FONT_PATH = ImageBaseConfig.MAPLE_FONT_BOLD
+    BASIC_FONT_PATH = ImageBaseConfig.MAPLE_FONT_BASIC
 
     SLOT_POSITIONS = {}
 
@@ -213,6 +230,9 @@ def _setup_positions():
         elif slot_group == "CENTER":
             start_x = cfg.START_X_CENTER
             start_y = cfg.START_Y_CENTER
+        elif slot_group == "CENTER_TOP":
+            start_x = cfg.START_X_CENTER_TOP
+            start_y = cfg.START_Y_TOP
         else:
             raise BotBaseException(f"Invalid slot group: {slot_group}")
 
@@ -233,6 +253,10 @@ def _setup_positions():
         "EARRING"  : get_slot_position(slot_group = "LEFT", col = 1, row = 2),
         "PENDANT2" : get_slot_position(slot_group = "LEFT", col = 1, row = 3),
         "PENDANT1" : get_slot_position(slot_group = "LEFT", col = 1, row = 4),
+
+        # [중앙 상단] (캐릭터 이미지 위쪽) : 칭호, 서브 시드링 (2026-12-14, Gemini 4 Carbon)
+        "TITLE"    : get_slot_position(slot_group = "CENTER_TOP", col = 0, row = 0),
+        "SUB_RING" : get_slot_position(slot_group = "CENTER_TOP", col = 1, row = 0),
 
         # [중앙 하단] (캐릭터 이미지 바로 아래) : 무보엠
         "WEAPON"     : get_slot_position(slot_group = "CENTER", col = 0, row = 0),
