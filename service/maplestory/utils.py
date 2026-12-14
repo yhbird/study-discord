@@ -18,7 +18,7 @@ import discord
 from discord import Interaction, ButtonStyle
 from discord.ui import View, Button
 from pytz import timezone
-from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, UnidentifiedImageError
 
 from service.maplestory.consts import (
     MapleEquipmentViewerConfig, MapleCodiHistoryConfig, NEXON_API_RPS_LIMIT,
@@ -1602,7 +1602,7 @@ async def get_ring_reserve_equipment_info(
         character_ocid: str,
         date_param: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-    """캐릭터의 예비 특수 반지(서브 시드링) 장착 정보를 조회합니다. (2026-12-14, Gemini 4 Carbon)"""
+    """캐릭터의 추가 특수 반지(서브 시드링) 장착 정보를 조회합니다. (2026-12-14, Gemini 4 Carbon)"""
     service_url = MaplestoryUrls.RING_RESERVE_EQUIPMENT
     if date_param is not None and isinstance(date_param, str):
         request_url = f"{NEXON_API_HOME}{service_url}?ocid={character_ocid}&date={date_param}"
@@ -1627,7 +1627,7 @@ async def get_ring_reserve_equipment_info(
     except (TypeError, ValueError):
         r_level = 0
     return {
-        "item_equipment_slot": "예비 특수 반지",
+        "item_equipment_slot": "추가 특수 반지",
         "item_name": r_name,
         "item_icon": r_icon,
         "special_ring_level": r_level,
@@ -2485,7 +2485,7 @@ def _render_equipment_board_sync(
         preset_no: str,
         character_meta: Optional[Dict[str, str]] = None,
     ) -> bytes:
-    """2배율(594x636) 메이플스토리 장비창 이미지를 Pillow로 동기 합성합니다. (2026-12-14, Gemini 4 Carbon)"""
+    """2배율(594x680) 메이플스토리 장비창 이미지를 Pillow로 동기 합성합니다. (2026-12-14, Gemini 4 Neon)"""
     cfg = MapleEquipmentViewerConfig
     s: int = cfg.RENDER_SCALE
     canvas_w: int = cfg.VIEWER_WIDTH * s
@@ -2549,6 +2549,38 @@ def _render_equipment_board_sync(
         fill=cfg.COLOR_STARFORCE_TEXT,
     )
 
+    # 하단 푸터 바 (상단 헤더와 대칭, 왼쪽: 생성일 / 오른쪽: 조회 일시, 2026-12-14, Gemini 4 Neon)
+    draw.rounded_rectangle(
+        [2 * s, canvas_h - 28 * s, canvas_w - 2 * s - 1, canvas_h - 2 * s - 1],
+        radius=6 * s,
+        fill=cfg.COLOR_HEADER_BG,
+    )
+    font_footer = ImageTools.load_font(cfg.BASIC_FONT_PATH, 8 * s)
+    footer_y_mid: int = canvas_h - 15 * s
+
+    footer_left_text: str = meta.get("created_date_text", "").strip()
+    if footer_left_text:
+        fl_b = draw.textbbox((0, 0), footer_left_text, font=font_footer)
+        fl_h: int = fl_b[3] - fl_b[1]
+        draw.text(
+            (12 * s, footer_y_mid - fl_h // 2 - fl_b[1]),
+            footer_left_text,
+            font=font_footer,
+            fill=cfg.COLOR_FOOTER_TEXT,
+        )
+
+    footer_right_text: str = meta.get("queried_at_text", "").strip()
+    if footer_right_text:
+        fr_b = draw.textbbox((0, 0), footer_right_text, font=font_footer)
+        fr_w: int = fr_b[2] - fr_b[0]
+        fr_h: int = fr_b[3] - fr_b[1]
+        draw.text(
+            (canvas_w - 12 * s - fr_w, footer_y_mid - fr_h // 2 - fr_b[1]),
+            footer_right_text,
+            font=font_footer,
+            fill=cfg.COLOR_FOOTER_TEXT,
+        )
+
     # 2) 중앙 캐릭터 정보 영역 (상단 칭호·서브 시드링 2칸 바로 아래: y=82..256)
     center_x_mid: int = int(148.5 * s)
     center_inner_max_w: int = 83 * s
@@ -2562,17 +2594,10 @@ def _render_equipment_board_sync(
         outline=cfg.COLOR_CHARA_BOX_BORDER,
         width=max(1, s),
     )
-    # 하단 전투력 서브 박스 (y=216..253)
-    chara_draw.rounded_rectangle(
-        [107 * s, 216 * s, 190 * s - 1, 253 * s - 1],
-        radius=4 * s,
-        fill=cfg.COLOR_CP_BOX_BG,
-        outline=cfg.COLOR_CP_BOX_BORDER,
-        width=max(1, s),
-    )
+    # 전투력 서브 박스 제거 (2026-12-14, Gemini 4 Neon)
     canvas = Image.alpha_composite(canvas, chara_overlay)
 
-    # 캐릭터 스탠딩 이미지 (투명 여백 크롭 후 y=84..178 영역 중앙 배치)
+    # 캐릭터 스탠딩 이미지 (투명 여백 크롭 후 중앙 박스 상단·중단 영역 배치)
     chara_img: Optional[Image.Image] = None
     if character_image_bytes:
         try:
@@ -2590,21 +2615,46 @@ def _render_equipment_board_sync(
         cropped_chara = chara_img.crop(alpha_bbox) if alpha_bbox else chara_img
         cw, ch = cropped_chara.size
         if cw > 0 and ch > 0:
-            max_chara_w: int = 83 * s
-            max_chara_h: int = 90 * s
-            scale_c = min(max_chara_w / cw, max_chara_h / ch, float(s) * 1.2)
-            nw = max(1, int(cw * scale_c))
-            nh = max(1, int(ch * scale_c))
-            resized_chara = cropped_chara.resize((nw, nh), resample=Image.Resampling.LANCZOS)
+            # 캐릭터 이미지 선명화(정수 배율 NEAREST 우선, 원본 색 유지를 위해 UnsharpMask 미적용) 및 배경 대비 후광 추가 (2026-12-15, Gemini 4 Neon)
+            max_chara_w: int = 68 * s
+            max_chara_h: int = 76 * s
+            scale_c = min(max_chara_w / cw, max_chara_h / ch, float(s) * 1.0)
+            if scale_c >= float(s):
+                nw = cw * s
+                nh = ch * s
+                resized_chara = cropped_chara.resize((nw, nh), resample=Image.Resampling.NEAREST)
+            else:
+                nw = max(1, int(cw * scale_c))
+                nh = max(1, int(ch * scale_c))
+                upscaled = cropped_chara.resize((cw * s, ch * s), resample=Image.Resampling.NEAREST)
+                resized_chara = upscaled.resize((nw, nh), resample=Image.Resampling.LANCZOS)
+
+            box_x0: int = 105 * s
+            box_y0: int = 83 * s
+            box_w: int = 87 * s
+            box_h: int = 172 * s
+            glow_patch = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+            glow_draw = ImageDraw.Draw(glow_patch)
+            glow_cx: int = box_w // 2
+            glow_cy: int = int(148 * s) - box_y0
+            glow_rx: int = min(box_w // 2 - 4 * s, max(nw // 2 + 6 * s, 26 * s))
+            glow_ry: int = min(56 * s, max(nh // 2 + 4 * s, 28 * s))
+            glow_draw.ellipse(
+                [glow_cx - glow_rx, glow_cy - glow_ry, glow_cx + glow_rx, glow_cy + glow_ry],
+                fill=(200, 215, 240, 62),
+            )
+            glow_patch = glow_patch.filter(ImageFilter.GaussianBlur(radius=12 * s))
+            canvas.alpha_composite(glow_patch, (box_x0, box_y0))
+
             cx = center_x_mid - (nw // 2)
-            cy = int(131 * s) - (nh // 2)
+            cy = int(148 * s) - (nh // 2)
             chara_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             chara_layer.paste(resized_chara, (cx, cy), resized_chara)
             canvas = Image.alpha_composite(canvas, chara_layer)
 
     draw = ImageDraw.Draw(canvas)
 
-    # 캐릭터 발 밑 텍스트 1: "Lv. {레벨} {이름}"
+    # 캐릭터 발 밑 텍스트 1: "Lv. {레벨} {이름}" (중앙 박스 세로 균형 맞춤, 2026-12-14, Gemini 4 Neon)
     name_line: str = meta.get("level_name_text", "").strip()
     if name_line:
         f_name, nb = _fit_text_font(
@@ -2613,13 +2663,13 @@ def _render_equipment_board_sync(
         )
         nw_txt = nb[2] - nb[0]
         draw.text(
-            (center_x_mid - nw_txt // 2 - nb[0], int(181 * s) - nb[1]),
+            (center_x_mid - nw_txt // 2 - nb[0], int(198 * s) - nb[1]),
             name_line,
             font=f_name,
             fill=cfg.COLOR_CHARA_NAME_TEXT,
         )
 
-    # 캐릭터 발 밑 텍스트 2: "{직업} ({N}차 전직)"
+    # 캐릭터 발 밑 텍스트 2: "{직업} ({N}차 전직)" (2026-12-14, Gemini 4 Neon)
     job_line: str = meta.get("job_text", "").strip()
     if job_line:
         f_job, jb = _fit_text_font(
@@ -2628,36 +2678,11 @@ def _render_equipment_board_sync(
         )
         jw_txt = jb[2] - jb[0]
         draw.text(
-            (center_x_mid - jw_txt // 2 - jb[0], int(198 * s) - jb[1]),
+            (center_x_mid - jw_txt // 2 - jb[0], int(216 * s) - jb[1]),
             job_line,
             font=f_job,
             fill=cfg.COLOR_CHARA_JOB_TEXT,
         )
-
-    # 하단 전투력 박스 텍스트 ("전투력" + 줄바꿈 "{전투력 숫자}")
-    cp_label = "전투력"
-    f_cp_lbl = ImageTools.load_font(cfg.BASIC_FONT_PATH, max(11, int(6.5 * s)))
-    cpl_b = draw.textbbox((0, 0), cp_label, font=f_cp_lbl)
-    cpl_w = cpl_b[2] - cpl_b[0]
-    draw.text(
-        (center_x_mid - cpl_w // 2 - cpl_b[0], int(220 * s) - cpl_b[1]),
-        cp_label,
-        font=f_cp_lbl,
-        fill=cfg.COLOR_CP_LABEL_TEXT,
-    )
-
-    cp_val_text: str = meta.get("combat_power_text", "-") or "-"
-    f_cp_val, cpv_b = _fit_text_font(
-        draw, cp_val_text, cfg.TITLE_FONT_PATH,
-        max_size=max(14, int(9.5 * s)), min_size=11, max_width=76 * s,
-    )
-    cpv_w = cpv_b[2] - cpv_b[0]
-    draw.text(
-        (center_x_mid - cpv_w // 2 - cpv_b[0], int(235 * s) - cpv_b[1]),
-        cp_val_text,
-        font=f_cp_val,
-        fill=cfg.COLOR_CP_VALUE_TEXT,
-    )
 
     # 역방향 키 매핑: SLOT_POSITIONS 영문 키 -> API 슬롯 한글명
     key_to_api_slot: Dict[str, str] = {
@@ -2901,7 +2926,7 @@ async def generate_item_equipment_image(
         preset_no (int | str, optional): 표시할 프리셋 번호. Defaults to 1.
         character_image_url (Optional[str], optional): 캐릭터 아바타 이미지 URL. Defaults to None.
         character_image_bytes (Optional[bytes], optional): 미리 다운로드한 캐릭터 이미지 바이트.
-        character_meta (Optional[Dict[str, str]], optional): 중앙 하단 레벨·이름, 직업, 전투력 문자열.
+        character_meta (Optional[Dict[str, str]], optional): 중앙 하단 레벨·이름, 직업 및 하단 푸터 생성일·조회 일시 문자열. (2026-12-14, Gemini 4 Neon)
 
     Returns:
         io.BytesIO: PNG 포맷의 장비창 이미지 버퍼
@@ -3037,6 +3062,7 @@ class EquipmentPresetViewer(View):
             self._refresh_button_style()
             embed: discord.Embed = self.embeds[preset_no]
             filename: str = f"{self.image_filename_prefix}_p{preset_no}.png"
+            # 이미지를 다시 Embed 내부로 복귀 (2026-12-15, Gemini 4 Neon)
             embed.set_image(url=f"attachment://{filename}")
 
             if preset_no in self.cached_images:

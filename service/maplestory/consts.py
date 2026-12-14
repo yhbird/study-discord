@@ -127,7 +127,7 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
     # 크기 및 렌더링 배율 설정 (2배율 렌더링 상수 추가: 2026-12-14, Gemini 4 Carbon)
     RENDER_SCALE  : int =   2
     VIEWER_WIDTH  : int = 297
-    VIEWER_HEIGHT : int = 318
+    VIEWER_HEIGHT : int = 340  # 하단 푸터 추가에 따라 높이 확장 (2026-12-14, Gemini 4 Neon)
     SLOT_SIZE     : int =  32
     SLOT_BG_SIZE  : int =  44
     SLOT_MARGIN   : int =   1
@@ -161,10 +161,8 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
     COLOR_SOUL_AMP_TEXT      = (255, 245, 230, 255)  # 무기 소울 증폭 단계 숫자
     COLOR_CHARA_NAME_TEXT    = (242, 244, 248, 255)  # 중앙 하단 레벨·닉네임 텍스트
     COLOR_CHARA_JOB_TEXT     = (180, 188, 204, 255)  # 중앙 하단 직업·전직차수 텍스트
-    COLOR_CP_BOX_BG          = ( 26,  24,  32, 215)  # 전투력 박스 배경
-    COLOR_CP_BOX_BORDER      = (212, 160,  72, 160)  # 전투력 박스 금빛 테두리
-    COLOR_CP_LABEL_TEXT      = (215, 195, 155, 255)  # 전투력 상단 라벨 텍스트
-    COLOR_CP_VALUE_TEXT      = (255, 212,  75, 255)  # 전투력 숫자 강조 텍스트
+    COLOR_FOOTER_TEXT        = (180, 188, 204, 255)  # 하단 푸터 생성일·조회 일시 텍스트 (2026-12-14, Gemini 4 Neon)
+    # 전투력 영역 제거에 따라 COLOR_CP_* 상수 삭제 (2026-12-14, Gemini 4 Neon)
 
     # 등급별 색상: 인게임 표준 잠재능력 등급 색상으로 RGB 수정 (2026-12-14, Gemini 4 Carbon)
     GRADE_COLORS: Dict[str, Tuple[int, int, int, int]] = {

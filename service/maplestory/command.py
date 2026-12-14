@@ -1518,27 +1518,25 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         character_name (str): 캐릭터 이름
 
     Notes:
-        - 텍스트 메세지: 생성일, 길드, 적용 중인 세트효과(디스코드 기본 불릿), 잔여 주문서 강화 가능 여부 안내
+        - 텍스트 메세지: 길드, 적용 중인 세트효과(디스코드 기본 불릿), 잔여 주문서 강화 가능 여부 안내
         - 2배율 장비창 이미지: 칭호·서브 시드링·안드로이드 포함 27슬롯, 스타포스, 주문서 마커, 익셉셔널/소울잠재 테두리,
-          시드링 특수 스킬 레벨(Lv1~Lv6), 무기 소울 증폭 단계 원형 배지, 중앙 레벨·닉네임·직업·전투력 렌더링
+          시드링 특수 스킬 레벨(Lv1~Lv6), 무기 소울 증폭 단계 원형 배지, 중앙 레벨·닉네임·직업, 하단 푸터(생성일·조회 일시) 렌더링 (2026-12-14, Gemini 4 Neon)
         - 하단 버튼으로 1~3번 장비 프리셋 전환 지원 (10분 유지)
     """
     if ctx.message.author.bot:
         return
 
-    # 캐릭터 기본/스탯/장비(프리셋·칭호)/세트효과/안드로이드/예비 특수 반지 병렬 조회 (2026-12-14, Gemini 4 Carbon)
+    # 캐릭터 기본/장비(프리셋·칭호)/세트효과/안드로이드/예비 특수 반지 병렬 조회 (2026-12-14, Gemini 4 Neon)
     try:
         character_ocid: str = await ocid_resolver.resolve(character_name)
         (
             basic_info,
-            stat_info,
             presets_info,
             set_effect_info,
             android_presets,
             ring_reserve_slot,
         ) = await asyncio.gather(
             get_basic_info(character_ocid),
-            get_stat_info(character_ocid),
             get_item_equipment_presets_info(character_ocid),
             get_set_effect_info(character_ocid),
             get_android_equipment_presets_info(character_ocid),
@@ -1568,16 +1566,19 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
     character_gender: str = basic_info.get("character_gender", "기타")
     character_guild_name: str = basic_info.get("character_guild_name") or "길드가 없어양!"
 
+    # 캐릭터 생성일 및 조회 일시는 이미지 하단 푸터에 표시 (2026-12-14, Gemini 4 Neon)
     character_date_create: str = basic_info.get("character_date_create") or "알수없음"
     if character_date_create not in ("알수없음", "알 수 없음", ""):
         create_ymd = character_date_create.split("T")[0].split("-")
-        character_date_create_str: str = (
-            f"{int(create_ymd[0])}년 "
-            f"{int(create_ymd[1])}월 "
-            f"{int(create_ymd[2])}일"
+        created_date_text: str = (
+            f"생성일 {int(create_ymd[0]):04d}.{int(create_ymd[1]):02d}.{int(create_ymd[2]):02d}"
         )
     else:
-        character_date_create_str = "몰라양"
+        created_date_text = "생성일 -"
+
+    now_kst_dt = kst_format_now()
+    now_kst: str = now_kst_dt.strftime("%Y%m%d%H%M")
+    queried_at_text: str = f"조회 {now_kst_dt.strftime('%Y.%m.%d %H:%M')}"
 
     available_presets: Dict[str, bool] = presets_info.get("available_presets", {})
     if not any(available_presets.values()):
@@ -1597,11 +1598,12 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         if ring_reserve_slot is not None:
             p_slots_ref["예비 특수 반지"] = ring_reserve_slot
 
-    battle_power_raw = stat_info.get("stat_battle_power") if stat_info else None
+    # 장비 보드에서 전투력 영역 제거 및 하단 푸터 메타데이터 추가 (2026-12-14, Gemini 4 Neon)
     character_meta: Dict[str, str] = {
         "level_name_text": f"Lv. {character_level} {character_name}",
         "job_text": character_job,
-        "combat_power_text": format_combat_power_short(battle_power_raw),
+        "created_date_text": created_date_text,
+        "queried_at_text": queried_at_text,
     }
 
     character_image: str = basic_info.get("character_image") or ""
@@ -1625,7 +1627,9 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
     maple_scouter_url: str = f"https://maplescouter.com/info?name={quote(character_name)}"
     set_bullets_text: str = format_set_effect_bullets(set_effect_info)
     embed_footer: str = (
-        "빨간 테두리: 익셉셔널 ｜ 무기 테두리·원형 숫자: 소울 잠재·증폭 단계 ｜ 우상단 두루마리: 주문서 강화 가능\n"
+        "빨간 테두리: 익셉셔널 강화 여부\n"
+        "무기 테두리 · 원형 숫자: 소울 잠재 · 증폭 단계\n"
+        "우상단 두루마리: 주문서 강화 가능\n"
         "아래 버튼으로 다른 프리셋을 볼 수 있어양! (10분 동안 사용 가능)\n"
         "Data Based on Nexon Open API"
     )
@@ -1650,7 +1654,6 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         )
         embed_description: str = (
             f"[🔗 환산 사이트 이동]({maple_scouter_url})\n"
-            f"**생성일:** {character_date_create_str}\n"
             f"**길드:** {character_guild_name}\n\n"
             f"**{set_header}**\n"
             f"{set_bullets_text}"
@@ -1664,7 +1667,6 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
         embed.set_footer(text=embed_footer)
         embeds[p_no] = embed
 
-    now_kst: str = kst_format_now().strftime("%Y%m%d%H%M")
     filename_prefix: str = f"{character_ocid}_equip_{now_kst}"
     initial_filename: str = f"{filename_prefix}_p{current_preset_no}.png"
 
@@ -1678,6 +1680,7 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
     initial_buf.close()
 
     initial_embed: discord.Embed = embeds[current_preset_no]
+    # 이미지를 다시 Embed 내부로 복귀 (2026-12-15, Gemini 4 Neon)
     initial_embed.set_image(url=f"attachment://{initial_filename}")
     initial_file = discord.File(io.BytesIO(initial_bytes), filename=initial_filename)
 
