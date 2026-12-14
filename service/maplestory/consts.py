@@ -63,6 +63,10 @@ class MapleStoryVars:
     }
     # 다른 외형 모드 이미지를 찾을 과거 기록 일수 (하루 API 1~2회 호출) (2026-11-24, Opus 5.5)
     LOOK_MODE_IMAGE_SEARCH_DAYS = 7
+    # 스타포스 최근 시도 조회 기본 설정 (2026-12-13, Gemini 4 Hydrogen)
+    STARFORCE_DEFAULT_LIMIT = 100
+    STARFORCE_API_PAGE_SIZE = 1000
+    STARFORCE_SEARCH_DAYS = 30
 
 class MaplestoryUrls:
     OCID = "/maplestory/v1/id"
@@ -79,6 +83,7 @@ class MaplestoryUrls:
     CASH_EQUIPMENT = "/maplestory/v1/character/cashitem-equipment"
     BEAUTY_EQUIPMENT = "/maplestory/v1/character/beauty-equipment"
     MAPLE_SCHEDULER = "/maplestory/v1/scheduler/character-state"
+    STARFORCE_HISTORY = "/maplestory/v1/history/starforce"
     CHARACTER_IMAGE_URL = NEXON_CHARACTER_IMAGE_URL
 
 

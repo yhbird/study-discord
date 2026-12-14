@@ -194,6 +194,11 @@ async def run_api_maple_party_reward(ctx: commands.Context[BumKkiBot], amount: s
 async def run_api_maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_scheduler(ctx, character_name)
 
+# 스타포스 강화 기록 조회 명령어 추가 (2026-12-13, Gemini 4 Hydrogen)
+@bot.command(name="스타포스", usage="캐릭터명", help="메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회해양. 예: `븜 스타포스 마법사악`")
+async def run_api_maple_starforce_history(ctx: commands.Context[BumKkiBot], character_name: str):
+    await map_command.maple_starforce_history(ctx, character_name)
+
 # 넥슨 API 토큰 관리 명령어 등록 from service.nexon_token.command as tok_command (2026-10-05, Opus 5.5)
 @bot.command(name="넥슨토큰", help="개인화 기능에 쓸 넥슨 Open API 토큰을 비공개 쓰레드에서 저장, 삭제해양 (30분 뒤 자동 삭제). 예: `븜 넥슨토큰`")
 async def run_nexon_token_manage(ctx: commands.Context[BumKkiBot]):

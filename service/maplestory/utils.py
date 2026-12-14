@@ -31,7 +31,8 @@ from data.json.fortune_message_table import fortune_message_table_raw
 
 # exception
 from common_exceptions.client_exceptions import *
-from service.maplestory.exceptions import (MapleSchedulerNotRegistered)
+from service.maplestory.exceptions import (
+    MapleSchedulerNotRegistered, MapleStarforceNotFound)
 from common.image import ImageTools, ImageBaseConfig
 from common.time import parse_iso_string
 from common.image import convert_image_url_into_bytes
@@ -3262,6 +3263,211 @@ async def get_maple_scheduler_info(
         "boss_contents": _parse_scheduler_info(boss_schedule),
     }
     return schedule_info
+
+
+def _is_valid_event_value(value: Any) -> bool:
+    """스타포스 이벤트 필드 값이 유효한 수치인지 확인 (2026-12-13, Gemini 4 Hydrogen)"""
+    if value is None:
+        return False
+    text = str(value).strip().lower()
+    return text not in ("", "null", "none", "0", "0.0")
+
+
+def _format_starforce_event_label(event: Dict[str, Any]) -> str:
+    """스타포스 이벤트 항목을 읽기 쉬운 문자열로 변환 (2026-12-13, Gemini 4 Hydrogen)"""
+    parts: List[str] = []
+    cost_discount = event.get("cost_discount_rate")
+    success_rate = event.get("success_rate")
+    plus_value = event.get("plus_value")
+    event_range = event.get("starforce_event_range")
+
+    if _is_valid_event_value(cost_discount):
+        parts.append(f"비용 {cost_discount}% 할인")
+    if _is_valid_event_value(success_rate):
+        parts.append(f"확률 {success_rate}% 증가")
+    if _is_valid_event_value(plus_value):
+        parts.append(f"1+{plus_value}")
+
+    label = " · ".join(parts) if parts else "스타포스 이벤트"
+    if event_range and str(event_range).strip().lower() not in ("", "null", "none"):
+        label = f"{label} ({event_range}성)"
+    return label
+
+
+def _summarize_starforce_history(
+    character_name: str,
+    records: List[Dict[str, Any]],
+    search_days: int,
+) -> Dict[str, Any]:
+    """수집된 스타포스 강화 기록을 요약/집계 (2026-12-13, Gemini 4 Hydrogen)"""
+    total_count = len(records)
+    success_count = 0
+    fail_count = 0
+    destroy_count = 0
+    event_counts: Dict[str, int] = {}
+    item_stats: Dict[str, Dict[str, Any]] = {}
+    world_name = "알수없음"
+
+    for idx, record in enumerate(records):
+        if idx == 0 and record.get("world_name"):
+            world_name = str(record.get("world_name")).strip()
+
+        result = str(record.get("item_upgrade_result") or "").strip()
+        if result == "성공":
+            success_count += 1
+        elif result == "파괴":
+            destroy_count += 1
+        else:
+            fail_count += 1
+
+        # 이벤트 집계
+        events = record.get("starforce_event_list") or []
+        if events:
+            labels = [_format_starforce_event_label(ev) for ev in events if isinstance(ev, dict)]
+            # 중복 라벨 제거 후 순서를 유지해 1회 시도당 하나의 이벤트 조합으로 집계
+            unique_labels = list(dict.fromkeys(labels)) if labels else ["스타포스 이벤트"]
+            event_key = ", ".join(unique_labels)
+        else:
+            event_key = "이벤트 미적용"
+        event_counts[event_key] = event_counts.get(event_key, 0) + 1
+
+        # 아이템별 집계 (records는 최신순이므로 최초 등장 레코드의 after_starforce_count가 최신 상태)
+        item_name = str(record.get("target_item") or "알 수 없음").strip()
+        after_star = record.get("after_starforce_count")
+        try:
+            after_star_int = int(after_star) if after_star is not None else 0
+        except (TypeError, ValueError):
+            after_star_int = 0
+
+        if item_name not in item_stats:
+            item_stats[item_name] = {
+                "item_name": item_name,
+                "attempts": 0,
+                "success": 0,
+                "fail": 0,
+                "destroy": 0,
+                "latest_star": after_star_int,
+            }
+
+        item_entry = item_stats[item_name]
+        item_entry["attempts"] += 1
+        if result == "성공":
+            item_entry["success"] += 1
+        elif result == "파괴":
+            item_entry["destroy"] += 1
+        else:
+            item_entry["fail"] += 1
+
+    sorted_events = sorted(event_counts.items(), key=lambda x: x[1], reverse=True)
+    sorted_items = sorted(item_stats.values(), key=lambda x: x["attempts"], reverse=True)
+
+    return {
+        "character_name": character_name,
+        "world_name": world_name,
+        "search_days": search_days,
+        "total_count": total_count,
+        "success_count": success_count,
+        "fail_count": fail_count,
+        "destroy_count": destroy_count,
+        "event_counts": sorted_events,
+        "items": sorted_items,
+    }
+
+
+async def _fetch_starforce_records_for_date(
+    character_name: str,
+    target_date: str,
+    headers: dict[str, str],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    """특정 날짜(YYYY-MM-DD)의 캐릭터 스타포스 강화 기록을 커서 끝까지 조회 (2026-12-13, Gemini 4 Hydrogen)"""
+    matched: List[Dict[str, Any]] = []
+    cursor: str | None = None
+
+    while True:
+        if cursor:
+            request_url = (
+                f"{NEXON_API_HOME}{MaplestoryUrls.STARFORCE_HISTORY}"
+                f"?count={MapleStoryVars.STARFORCE_API_PAGE_SIZE}&cursor={cursor}"
+            )
+        else:
+            request_url = (
+                f"{NEXON_API_HOME}{MaplestoryUrls.STARFORCE_HISTORY}"
+                f"?count={MapleStoryVars.STARFORCE_API_PAGE_SIZE}&date={target_date}"
+            )
+
+        response_data: dict = await general_request_handler_nexon(request_url, headers=headers)
+        histories: list = response_data.get("starforce_history") or []
+
+        for record in histories:
+            if str(record.get("character_name") or "").strip() == character_name:
+                matched.append(record)
+                if len(matched) >= limit:
+                    return matched
+
+        next_cursor = response_data.get("next_cursor")
+        if not next_cursor:
+            break
+        cursor = str(next_cursor)
+
+    return matched
+
+
+async def get_maple_starforce_history(
+    character_name: str,
+    api_key: str,
+    limit: int = MapleStoryVars.STARFORCE_DEFAULT_LIMIT,
+    search_days: int = MapleStoryVars.STARFORCE_SEARCH_DAYS,
+) -> Dict[str, Any]:
+    """
+    메이플스토리 캐릭터의 최근 스타포스 강화 기록을 조회하고 집계 (2026-12-13, Gemini 4 Hydrogen)
+
+    Args:
+        character_name (str): 조회할 캐릭터 이름
+        api_key (str): 개인 Nexon Open API 키
+        limit (int): 최대 수집 시도 횟수 (기본 100회)
+        search_days (int): 오늘 기준 과거 최대 조회 일수 (기본 30일)
+
+    Returns:
+        Dict[str, Any]: 집계된 스타포스 강화 요약 데이터
+    """
+    headers = {"x-nxopen-api-key": api_key}
+    today_kst = datetime.now(tz=timezone("Asia/Seoul")).date()
+    collected_records: List[Dict[str, Any]] = []
+    batch_size = 5
+
+    for start_day in range(0, search_days, batch_size):
+        end_day = min(start_day + batch_size, search_days)
+        target_dates = [
+            (today_kst - timedelta(days=day_offset)).strftime("%Y-%m-%d")
+            for day_offset in range(start_day, end_day)
+        ]
+
+        batch_results = await asyncio.gather(
+            *(
+                _fetch_starforce_records_for_date(character_name, target_date, headers, limit)
+                for target_date in target_dates
+            )
+        )
+
+        for day_records in batch_results:
+            collected_records.extend(day_records)
+            if len(collected_records) >= limit:
+                break
+
+        if len(collected_records) >= limit:
+            break
+
+    if not collected_records:
+        raise MapleStarforceNotFound(
+            f"No starforce history found for {character_name} in last {search_days} days"
+        )
+
+    return _summarize_starforce_history(
+        character_name=character_name,
+        records=collected_records[:limit],
+        search_days=search_days,
+    )
 
 
 # 테스트 코드 실행
