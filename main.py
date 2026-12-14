@@ -177,6 +177,11 @@ async def run_api_maple_xp_history_v1(ctx: commands.Context[BumKkiBot], characte
 async def run_api_maple_cash_equipment_info(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_cash_equipment_info(ctx, character_name)
 
+# 장착 장비창 및 세트효과 조회 명령어 등록 (2026-12-14, Gemini 4 Carbon)
+@bot.command(name="장비", usage="캐릭터명", help="메이플스토리 캐릭터의 장착 장비와 세트효과를 조회해양. 예: `븜 장비 마법사악`")
+async def run_api_maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name: str):
+    await map_command.maple_equipment_info(ctx, character_name)
+
 @bot.command(name="컬렉션", usage="캐릭터명", help="메이플스토리 캐릭터의 코디 모음 이미지를 만들어줘양(최대 8개). 예: `븜 컬렉션 마법사악`")
 async def run_api_maple_cordinate_history(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_cordinate_history(ctx, character_name)

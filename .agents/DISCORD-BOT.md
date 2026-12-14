@@ -7,6 +7,7 @@
 - [A001] `븜 메할일`에 `app_service.nexon_api_tokens` 개인 API 키 연동(`main` 미등록 시 `븜 넥슨토큰` 안내, `main`→`sub`→봇 기본 키 폴백, 사용 기록 갱신) 및 주간/월간 보스 전체 처치 완료 메시지 추가 (2026-12-06)
 - [A002] `븜 넥슨토큰` 개인정보 수집 동의 시 동의 일시(KST)가 포함된 DM 고지 추가 (2026-12-06)
 - [A003] `main.py`에 `@bot.after_invoke`(`warn_alias_command`)를 추가해 `aliases`로 명령어 호출 시(`SECRET_COMMANDS` 제외) 대표 명령어 사용 안내 메시지 발송 (2026-12-06)
+- [A004] `븜 장비` 명령어 추가: 2배율 장비창 이미지(스타포스·익셉셔널 빨간 테두리·잠재/에디 하단 2줄 줄무늬·주문서 강화 가능 마커), `/set-effect` 세트효과 불릿 요약, 1~3번 프리셋 전환 뷰어(`EquipmentPresetViewer`) 및 도움말 등록 (2026-12-14)
 
 ### B: 버그 발생 및 해결
 - [B001] `ADMIN_CMD_4`가 `app.env`에 없어 `deb_log` 명령어 값이 `None` → 미해결 (2026-10-04)
@@ -39,6 +40,7 @@
 - [E011] `NEXON_API_RPS_LIMIT`를 `config.py`로 이동(dev 5 / prd 500), 엔젤릭버스터 외형 모드명을 `일반`/`드레스업`으로 변경 (2026-12-04)
 - [E012] `븜 메할일` 스케줄 조회 실패 메시지(400/403, `SCHEDULER_NOT_FOUND`)를 개인 API 키 확인 안내로 변경, 캐릭터 없음(`NexonAPICharacterNotFound`)은 `expected`로 실패 집계 제외 (2026-12-06)
 - [E013] `븜 메할일` 보스 현황에서 일일 보스(`bossDaily`) 제외, 별칭 통합으로 미사용된 `deb_help_redirection` 삭제 (2026-12-06)
+- [E014] `MapleEquipmentViewerConfig.GRADE_COLORS` RGB 값을 인게임 표준 잠재능력 색상으로 수정하고 정적 아이콘/아바타 다운로드 전용 `httpx.AsyncClient` 및 LRU 캐시 추가 (2026-12-14)
 
 ### F: 개발 및 설정 규칙
 - [F001] 환경변수는 `env/app.env` 한 파일로 관리하고, 추가할 때 `app.env.example`도 같이 수정 (2026-10-04)

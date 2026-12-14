@@ -73,6 +73,7 @@ class MaplestoryUrls:
     BASIC_INFO = "/maplestory/v1/character/basic"
     STAT_INFO = "/maplestory/v1/character/stat"
     ITEM_EQUIPMENT = "/maplestory/v1/character/item-equipment"
+    SET_EFFECT = "/maplestory/v1/character/set-effect"  # 적용 세트효과 조회 엔드포인트 추가 (2026-12-14, Gemini 4 Carbon)
     CASH_EQUIPMENT = "/maplestory/v1/character/cashitem-equipment"
     BEAUTY_EQUIPMENT = "/maplestory/v1/character/beauty-equipment"
     MAPLE_SCHEDULER = "/maplestory/v1/scheduler/character-state"
@@ -115,29 +116,86 @@ class MapleEquipmentViewerConfig(ImageBaseConfig):
     START_Y_TOP    : int =  35 # 맨 윗줄 Y 좌표
     START_Y_CENTER : int = 260 # 무보엠 Y 좌표
 
-    # 크기 설정
-    SLOT_SIZE    : int = 32
-    SLOT_BG_SIZE : int = 44
-    SLOT_MARGIN  : int =  1
+    # 크기 및 렌더링 배율 설정 (2배율 렌더링 상수 추가: 2026-12-14, Gemini 4 Carbon)
+    RENDER_SCALE  : int =   2
+    VIEWER_WIDTH  : int = 297
+    VIEWER_HEIGHT : int = 318
+    SLOT_SIZE     : int =  32
+    SLOT_BG_SIZE  : int =  44
+    SLOT_MARGIN   : int =   1
 
     # 간격 설정
     X_GAP : int = SLOT_BG_SIZE + SLOT_MARGIN # 가로 간격 (SLOT_BG_SIZE 44 + MARGIN 1)
     Y_GAP : int = SLOT_BG_SIZE + SLOT_MARGIN # 세로 간격 (SLOT_BG_SIZE 44 + MARGIN 1)
 
-    # 폰트 설정
-    COLOR_STARFORCE_TEXT = (255, 204,   0, 255) # 노란색
-    COLOR_STARFORCE_BG   = (  0,   0,   0, 180) # 가독성 위한 반투명 검정색 
+    # 패널 및 슬롯 배경 색상 설정 (2026-12-14, Gemini 4 Carbon)
+    COLOR_PANEL_BG         = ( 34,  38,  48, 255)
+    COLOR_PANEL_BORDER     = ( 72,  80,  96, 255)
+    COLOR_HEADER_BG        = ( 24,  27,  34, 255)
+    COLOR_HEADER_TITLE     = (255, 212,  59, 255)
+    COLOR_CHARA_BOX_BG     = ( 15,  18,  24, 145)
+    COLOR_CHARA_BOX_BORDER = (255, 255, 255,  24)
+    COLOR_SLOT_FILLED_BG   = ( 54,  60,  73, 255)
+    COLOR_SLOT_EMPTY_BG    = ( 40,  44,  54, 255)
+    COLOR_SLOT_BORDER      = ( 77,  85, 102, 255)
 
-    # 등급별 색상 (테두리, 마커)
+    # 폰트 및 강조 테두리/마커 색상 설정 (2026-12-14, Gemini 4 Carbon)
+    COLOR_STARFORCE_TEXT     = (255, 204,   0, 255)  # 노란색
+    COLOR_STARFORCE_BG       = (  0,   0,   0, 180)  # 가독성 위한 반투명 검정색
+    COLOR_EXCEPTIONAL_BORDER = (255,  59,  48, 255)  # 익셉셔널 강화 빨간 테두리
+    COLOR_SCROLL_BADGE_BG    = (255, 243, 205, 240)  # 주문서 강화 가능 마커 배경
+    COLOR_SCROLL_BADGE_LINE  = (217, 119,   6, 255)  # 주문서 강화 가능 마커 테두리
+    COLOR_SCROLL_BADGE_INK   = (180,  83,   9, 255)  # 주문서 강화 가능 마커 속지 선
+
+    # 등급별 색상: 인게임 표준 잠재능력 등급 색상으로 RGB 수정 (2026-12-14, Gemini 4 Carbon)
     GRADE_COLORS: Dict[str, Tuple[int, int, int, int]] = {
-        "R" : (  0, 153, 255, 255),  # 레어(하늘색)
-        "E" : (119,   0, 238, 255),  # 에픽(보라색)
-        "U" : (255, 102, 204, 255),  # 유니크(노란색)
-        "L" : (255, 153,   0, 255),  # 레전드리(초록색)
+        "R": (  0, 153, 255, 255),  # 레어(하늘색)
+        "E": (153,  51, 255, 255),  # 에픽(보라색)
+        "U": (255, 204,   0, 255),  # 유니크(노란색)
+        "L": (  0, 204, 102, 255),  # 레전드리(초록색)
     }
 
-    # 장비창 배경 이미지 경로 (없으면 단색 배경 대체)
+    # 잠재능력 등급 한글명 -> GRADE_COLORS 키 매핑 (2026-12-14, Gemini 4 Carbon)
+    POTENTIAL_GRADE_MAP: Dict[str, str] = {
+        "레어": "R",
+        "에픽": "E",
+        "유니크": "U",
+        "레전드리": "L",
+    }
+
+    # Nexon API item_equipment_slot 한글명 -> SLOT_POSITIONS 키 매핑 (2026-12-14, Gemini 4 Carbon)
+    API_SLOT_TO_KEY: Dict[str, str] = {
+        "반지4": "RING4",
+        "반지3": "RING3",
+        "반지2": "RING2",
+        "반지1": "RING1",
+        "벨트": "BELT",
+        "포켓 아이템": "POCKET",
+        "얼굴장식": "FACE_ACC",
+        "눈장식": "EYE_ACC",
+        "귀고리": "EARRING",
+        "펜던트2": "PENDANT2",
+        "펜던트": "PENDANT1",
+        "무기": "WEAPON",
+        "보조무기": "SUB_WEAPON",
+        "엠블렘": "EMBLEM",
+        "모자": "CAP",
+        "상의": "TOP",
+        "하의": "BOTTOM",
+        "어깨장식": "SHOULDER",
+        "안드로이드": "ANDROID",
+        "망토": "CAPE",
+        "장갑": "GLOVES",
+        "신발": "SHOES",
+        "훈장": "MEDAL",
+        "기계 심장": "HEART",
+        "뱃지": "BADGE",
+    }
+
+    # 장비창 배경 및 캐릭터 기본 이미지 경로
     VIEWER_BG_PATH = "./assets/image/equipment_viewer_bg.png"
+    PLACEHOLDER_IMAGE_PATH = "./assets/image/maple_chara_placeholder.png"
+    TITLE_FONT_PATH = ImageBaseConfig.MAPLE_FONT_BOLD
 
     SLOT_POSITIONS = {}
 

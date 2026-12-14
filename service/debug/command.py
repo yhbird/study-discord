@@ -212,6 +212,12 @@ async def deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
             value="메이플스토리 캐릭터의 상세 정보를 조회합니다.\n*기본 정보보다 더 많은 정보를 제공해양*\n ",
             inline=False
         )
+        # 장착 장비 명령어 도움말 추가 (2026-12-14, Gemini 4 Carbon)
+        embed.add_field(
+            name="븜 장비 <캐릭터 이름>",
+            value="메이플스토리 캐릭터의 장착 장비 이미지와 세트효과를 조회합니다.\n*버튼으로 1~3번 장비 프리셋을 전환해 볼 수 있어양*\n ",
+            inline=False
+        )
         embed.add_field(
             name="븜 어빌리티 <캐릭터 이름>",
             value="메이플스토리 캐릭터의 어빌리티 정보를 조회합니다.\n*사용중인 어빌리티와 프리셋 정보를 제공해양*\n ",

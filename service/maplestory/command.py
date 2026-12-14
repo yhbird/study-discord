@@ -1511,27 +1511,27 @@ async def maple_cordinate_history(ctx: commands.Context[BumKkiBot], character_na
 @with_timeout(COMMAND_TIMEOUT)
 @log_command(alt_func_name="븜 장비")
 async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name: str) -> None:
-    """메이플스토리 캐릭터 장착중인 장비 어빌리티 정보 조회
+    """메이플스토리 캐릭터의 장착 장비 이미지 및 적용 세트효과 조회 명령어 (2026-12-14, Gemini 4 Carbon)
 
     Args:
         ctx (commands.Context): Discord 명령어 컨텍스트
         character_name (str): 캐릭터 이름
-    
-    Notes:
-        표시할 데이터 목록
-        - 캐릭터의 기본 정보 (이름, 월드, 생성일, 레벨)
-        - 캐릭터의 장착중인 장비 정보 (장비명, 스타포스, 잠재옵션)
 
+    Notes:
+        - 텍스트 메세지: 캐릭터 요약, 적용 중인 세트효과(디스코드 기본 불릿), 잔여 주문서 강화 가능 여부 안내
+        - 2배율 장비창 이미지: 스타포스(좌상단), 주문서 강화 가능 마커(우상단), 익셉셔널(빨간 테두리), 잠재/에디 등급(하단 2줄 줄무늬)
+        - 하단 버튼으로 1~3번 장비 프리셋 전환 지원 (10분 유지)
     """
     if ctx.message.author.bot:
         return
-    
-    # 캐릭터 OCID, Basic 정보 조회
+
+    # 캐릭터 OCID, Basic, 장착 장비(프리셋 포함), 세트효과 정보 병렬 조회 (2026-12-14, Gemini 4 Carbon)
     try:
         character_ocid: str = await ocid_resolver.resolve(character_name)
-        basic_info, item_equiopment_info = await asyncio.gather(
+        basic_info, presets_info, set_effect_info = await asyncio.gather(
             get_basic_info(character_ocid),
-            get_item_equipment_info(character_ocid)
+            get_item_equipment_presets_info(character_ocid),
+            get_set_effect_info(character_ocid),
         )
     # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
     except NexonAPIError as e:
@@ -1541,12 +1541,115 @@ async def maple_equipment_info(ctx: commands.Context[BumKkiBot], character_name:
             expected=(NexonAPICharacterNotFound,),
             character_name=character_name)
         return
-    
-    if basic_info:
-        # 캐릭터명
-        character_name: str = basic_info.get('character_name', character_name)
 
-        # 캐릭터 월드
+    if not basic_info:
+        await ctx.send(f"캐릭터 이름이 '{character_name}'인 캐릭터가 없어양!")
+        return
+
+    character_name = basic_info.get("character_name", character_name)
+    character_world: str = (
+        str(basic_info.get("character_world")).strip()
+        if basic_info.get("character_world") is not None
+        else "알수없음"
+    )
+    character_level = basic_info.get("character_level", "몰라양")
+    character_job: str = basic_info.get("character_job", "알수없음")
+    character_gender: str = basic_info.get("character_gender", "기타")
+
+    available_presets: Dict[str, bool] = presets_info.get("available_presets", {})
+    if not any(available_presets.values()):
+        await ctx.send(f"캐릭터 '{character_name}'이(가) 장착 중인 장비가 없어양!")
+        return
+
+    current_preset_no: str = str(presets_info.get("current_preset_no") or "1")
+    presets_slots: Dict[str, Dict[str, Any]] = presets_info.get("presets", {})
+
+    character_image: str = basic_info.get("character_image") or ""
+    character_image_url: Optional[str] = (
+        get_character_image_url(character_image)
+        if character_image not in ("", "알 수 없음")
+        else None
+    )
+    character_image_bytes: Optional[bytes] = await fetch_static_image_bytes(
+        character_image_url,
+        use_cache=False,
+    )
+
+    if character_gender in ["남성", "남"]:
+        embed_colour = discord.Colour.from_rgb(0, 128, 255)
+    elif character_gender in ["여성", "여"]:
+        embed_colour = discord.Colour.from_rgb(239, 111, 148)
+    else:
+        embed_colour = discord.Colour.from_rgb(128, 128, 128)
+
+    maple_scouter_url: str = f"https://maplescouter.com/info?name={quote(character_name)}"
+    set_bullets_text: str = format_set_effect_bullets(set_effect_info)
+    embed_footer: str = (
+        "빨간 테두리: 익셉셔널 ｜ 하단 줄무늬: 잠재(위)·에디(아래) ｜ 우상단 두루마리: 주문서 강화 가능\n"
+        "아래 버튼으로 다른 프리셋을 볼 수 있어양! (10분 동안 사용 가능) · Data Based on Nexon Open API"
+    )
+
+    embeds: Dict[str, discord.Embed] = {}
+    for p_no in ("1", "2", "3"):
+        p_slots: Dict[str, Any] = presets_slots.get(p_no, {})
+        current_mark: str = " · 현재 장착" if p_no == current_preset_no else ""
+        embed_title: str = (
+            f"{character_world}월드 '{character_name}' 용사님의 장착 장비 정보에양!! "
+            f"[{p_no}번 프리셋{current_mark}]"
+        )
+        set_header: str = (
+            "<적용 중인 세트효과>"
+            if p_no == current_preset_no
+            else "<적용 중인 세트효과 (현재 장착 프리셋 기준)>"
+        )
+        scroll_notice: str = (
+            "\n\n📜 주문서 강화가 가능한 장비가 남아 있어양!"
+            if has_any_scroll_upgrade_available(p_slots)
+            else ""
+        )
+        embed_description: str = (
+            f"[🔗 환산 사이트 이동]({maple_scouter_url})\n"
+            f"**레벨/직업:** Lv.{character_level} {character_job}\n\n"
+            f"**{set_header}**\n"
+            f"{set_bullets_text}"
+            f"{scroll_notice}"
+        )
+        embed = discord.Embed(
+            title=embed_title,
+            description=embed_description,
+            colour=embed_colour,
+        )
+        embed.set_footer(text=embed_footer)
+        embeds[p_no] = embed
+
+    now_kst: str = kst_format_now().strftime("%Y%m%d%H%M")
+    filename_prefix: str = f"{character_ocid}_equip_{now_kst}"
+    initial_filename: str = f"{filename_prefix}_p{current_preset_no}.png"
+
+    initial_buf: io.BytesIO = await generate_item_equipment_image(
+        equipment_slots=presets_slots[current_preset_no],
+        preset_no=current_preset_no,
+        character_image_bytes=character_image_bytes,
+    )
+    initial_bytes: bytes = initial_buf.getvalue()
+    initial_buf.close()
+
+    initial_embed: discord.Embed = embeds[current_preset_no]
+    initial_embed.set_image(url=f"attachment://{initial_filename}")
+    initial_file = discord.File(io.BytesIO(initial_bytes), filename=initial_filename)
+
+    view = EquipmentPresetViewer(
+        presets_slots=presets_slots,
+        available_presets=available_presets,
+        current_preset_no=current_preset_no,
+        embeds=embeds,
+        initial_image_bytes=initial_bytes,
+        image_filename_prefix=filename_prefix,
+        character_image_bytes=character_image_bytes,
+        requester=ctx.author,
+        timeout=600,
+    )
+    view.message = await ctx.send(embed=initial_embed, file=initial_file, view=view)
 
 @with_timeout(COMMAND_TIMEOUT)
 @log_command(alt_func_name="븜 분배금")
