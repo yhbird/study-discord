@@ -28,7 +28,7 @@ from common_exceptions.command_exceptions import *
 from common_exceptions.error_message import handle_command_error
 from service.maplestory.exceptions import (
     MapleErrorMessage, NEXON_API_ERROR_MESSAGES, SCHEDULER_ERROR_MESSAGES,
-    SUNDAY_NOTICE_ERROR_MESSAGES)
+    STARFORCE_ERROR_MESSAGES, SUNDAY_NOTICE_ERROR_MESSAGES)
 
 ocid_resolver = AsyncCharacterOCIDResolver(get_ocid, ttl_sec=3600, negative_ttl_sec=60)
 
@@ -2018,3 +2018,174 @@ async def maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str)
 
         await ctx.reply(embed=embed_msg)
         return
+
+
+async def _fetch_starforce_with_fallback(
+    db: AsyncDBConnector,
+    user_id: int,
+    character_name: str,
+    user_tokens: dict[str, str],
+    limit: int,
+    search_days: int,
+) -> Dict[str, Any]:
+    """main → sub 순서로 스타포스 강화 기록을 조회 (2026-12-13, Gemini 4 Hydrogen)"""
+    candidates: list[tuple[str, str]] = [("main", user_tokens["main"])]
+    if "sub" in user_tokens:
+        candidates.append(("sub", user_tokens["sub"]))
+
+    last_error: NexonAPIError | None = None
+    for key_index, api_key in candidates:
+        try:
+            result = await get_maple_starforce_history(
+                character_name,
+                api_key=api_key,
+                limit=limit,
+                search_days=search_days,
+            )
+            await record_token_usage(db, user_id, key_index, success=True)
+            return result
+        except MapleStarforceNotFound:
+            await record_token_usage(db, user_id, key_index, success=True)
+            raise
+        except (NexonAPIMaintenance, NexonAPIServiceUnavailable):
+            await record_token_usage(db, user_id, key_index, success=False)
+            raise
+        except NexonAPIError as e:
+            await record_token_usage(
+                db, user_id, key_index, success=False,
+                rate_limited=isinstance(e, NexonAPITooManyRequests),
+            )
+            last_error = e
+
+    assert last_error is not None
+    raise last_error
+
+
+def _truncate_field_lines(lines: list[str], max_len: int = 950) -> str:
+    """Discord Embed 필드 길이 제한(1024자)에 맞춰 줄 목록을 자름 (2026-12-13, Gemini 4 Hydrogen)"""
+    result_lines: list[str] = []
+    current_len = 0
+    for idx, line in enumerate(lines):
+        added_len = len(line) + (1 if result_lines else 0)
+        if current_len + added_len > max_len:
+            remaining = len(lines) - idx
+            result_lines.append(f"... 외 {remaining}개 항목")
+            break
+        result_lines.append(line)
+        current_len += added_len
+    return "\n".join(result_lines)
+
+
+@with_timeout(COMMAND_TIMEOUT * 2)
+@log_command(alt_func_name="븜 스타포스")
+async def maple_starforce_history(
+    ctx: commands.Context[BumKkiBot],
+    character_name: str,
+) -> None:
+    """
+    메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회 및 집계 (2026-12-13, Gemini 4 Hydrogen)
+
+    Args:
+        ctx (commands.Context): Discord 명령어 컨텍스트
+        character_name (str): 메이플스토리 캐릭터 이름
+    """
+    if ctx.message.author.bot:
+        return
+
+    available, reason = is_token_feature_available(ctx.bot.db)
+    if not available:
+        if reason == "db":
+            await ctx.reply("지금은 데이터베이스에 연결되어 있지 않아서 사용할 수 없어양...")
+        else:
+            await ctx.reply("토큰 암호화 설정이 되어 있지 않아서 사용할 수 없어양... 봇 관리자에게 문의해주세양")
+        raise CommandFailure(f"Nexon token feature unavailable: {reason}")
+
+    db: AsyncDBConnector = ctx.bot.db
+    user_tokens = await get_decrypted_user_tokens(db, ctx.author.id)
+    if "main" not in user_tokens:
+        await ctx.reply(
+            "븜 스타포스 기능은 본인 명의의 넥슨 계정에만 조회 가능한 API를 사용해서 개인 API 키가 필요해양!\n"
+            "먼저 `븜 넥슨토큰` 명령어로 넥슨 API 토큰을 등록해주세양!"
+        )
+        return
+
+    limit = MapleStoryVars.STARFORCE_DEFAULT_LIMIT
+    search_days = MapleStoryVars.STARFORCE_SEARCH_DAYS
+
+    async with ctx.typing():
+        try:
+            summary: Dict[str, Any] = await _fetch_starforce_with_fallback(
+                db, ctx.author.id, character_name, user_tokens,
+                limit=limit, search_days=search_days,
+            )
+        except NexonAPIError as e:
+            await handle_command_error(
+                ctx, e, STARFORCE_ERROR_MESSAGES,
+                default=MapleErrorMessage.STARFORCE_NOT_FOUND,
+                expected=(MapleStarforceNotFound,),
+                reply=True,
+                character_name=character_name,
+                search_days=search_days,
+            )
+            return
+
+        total = summary["total_count"]
+        success_cnt = summary["success_count"]
+        fail_cnt = summary["fail_count"]
+        destroy_cnt = summary["destroy_count"]
+
+        success_rate = (success_cnt / total * 100) if total else 0.0
+        fail_rate = (fail_cnt / total * 100) if total else 0.0
+        destroy_rate = (destroy_cnt / total * 100) if total else 0.0
+
+        embed_msg = discord.Embed(
+            title=f"{summary['world_name']} 월드 {summary['character_name']} 용사님의 스타포스 기록",
+            description=f"최근 {search_days}일 이내 최대 {limit}회 시도 기준 (총 **{total}회** 조회)",
+            colour=discord.Colour.from_rgb(239, 111, 148),
+        )
+
+        # 상단: 성공 / 실패 / 파괴 횟수 및 비율
+        result_text = (
+            f"• **성공**: {success_cnt}회 ({success_rate:.1f}%)\n"
+            f"• **실패**: {fail_cnt}회 ({fail_rate:.1f}%)\n"
+            f"• **파괴**: {destroy_cnt}회 ({destroy_rate:.1f}%)"
+        )
+        embed_msg.add_field(
+            name="⭐ 강화 결과 요약",
+            value=result_text,
+            inline=False,
+        )
+
+        # 중단: 적용 이벤트 현황
+        event_lines = [
+            f"• **{label}**: {cnt}회 ({cnt / total * 100:.1f}%)"
+            for label, cnt in summary["event_counts"]
+        ]
+        embed_msg.add_field(
+            name="🎉 적용 이벤트 현황",
+            value=_truncate_field_lines(event_lines) if event_lines else "조회된 이벤트 정보가 없어양.",
+            inline=False,
+        )
+
+        # 하단: 아이템별 시도 횟수 내림차순 & 현재(최근) 강화 상태
+        item_lines = [
+            (
+                f"• **{item['item_name']}** (⭐{item['latest_star']}성) — "
+                f"{item['attempts']}회 "
+                f"(성공 {item['success']} / 실패 {item['fail']} / 파괴 {item['destroy']})"
+            )
+            for item in summary["items"]
+        ]
+        embed_msg.add_field(
+            name="🔨 강화 시도 아이템 목록 (시도 횟수 순)",
+            value=_truncate_field_lines(item_lines) if item_lines else "강화한 아이템 정보가 없어양.",
+            inline=False,
+        )
+
+        embed_msg.set_footer(text=(
+            f"현재 날짜: {datetime.now(tz=timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"버전: {BOT_VERSION}\n"
+            f"주의! 자신의 넥슨 API키를 통해서 자신의 캐릭터만 조회할 수 있어양!"
+        ))
+
+        await ctx.reply(embed=embed_msg)

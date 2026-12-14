@@ -21,6 +21,10 @@ class MapleSchedulerNotRegistered(NexonMapleStoryError):
     """넥슨 메이플스토리 오픈 API 스케줄 조회 결과 예외 클래스"""
 
 
+class MapleStarforceNotFound(NexonMapleStoryError):
+    """넥슨 메이플스토리 오픈 API 스타포스 강화 기록 없음 예외 클래스 (2026-12-13, Gemini 4 Hydrogen)"""
+
+
 # Nexon API 예외 → 사용자 안내 메시지 (2026-10-08, Opus 5.5)
 # 명령어마다 다른 메시지는 handle_command_error의 default로 넘긴다
 NEXON_API_ERROR_MESSAGES: ErrorMessageMap = {
@@ -64,6 +68,20 @@ SCHEDULER_ERROR_MESSAGES: ErrorMessageMap = {
         "`븜 넥슨토큰`에서 API 키를 확인해주세양!"),
 }
 
+STARFORCE_ERROR_MESSAGES: ErrorMessageMap = {
+    **NEXON_API_ERROR_MESSAGES,
+    MapleStarforceNotFound: (
+        "최근 {search_days}일 동안 '{character_name}' 캐릭터의 스타포스 강화 기록이 없어양!"),
+    NexonAPIBadRequest: (
+        "캐릭터 '{character_name}'의 스타포스 기록 조회에 실패했어양!\n"
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!"),
+    NexonAPIForbidden: (
+        "캐릭터 '{character_name}'의 스타포스 기록 조회에 실패했어양!\n"
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!"),
+}
+
 
 class MapleErrorMessage:
     """명령어별 기본 안내 메시지
@@ -86,3 +104,7 @@ class MapleErrorMessage:
         "`븜 넥슨토큰`에서 API 키를 확인해주세양!")
     PCBANG_NOTICE_NOT_FOUND = "PC방 이벤트 공지사항을 찾을 수 없어양!"
     SUNDAY_NOTICE_NOT_FOUND = "썬데이 이벤트 공지사항을 찾을 수 없어양!"
+    STARFORCE_NOT_FOUND = (
+        "캐릭터 '{character_name}'의 스타포스 기록 조회에 실패했어양!\n"
+        "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "
+        "`븜 넥슨토큰`에서 API 키를 확인해주세양!")

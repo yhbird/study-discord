@@ -258,6 +258,11 @@ async def deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
             value="썬데이 메이플 공지사항을 조회합니다.\n*매주 금요일 오전에 업데이트돼양*\n ",
             inline=False
         )
+        embed.add_field(
+            name="븜 스타포스 <캐릭터 이름>",
+            value="메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회합니다.\n*개인 넥슨 API 토큰이 필요해양 (`븜 넥슨토큰`)*\n ",
+            inline=False
+        )
     elif category == "던파":
         # 던파 카테고리 도움말
         embed = discord.Embed(
