@@ -259,8 +259,11 @@ async def deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
             inline=False
         )
         embed.add_field(
-            name="븜 스타포스 <캐릭터 이름>",
-            value="메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회합니다.\n*개인 넥슨 API 토큰이 필요해양 (`븜 넥슨토큰`)*\n ",
+            name="븜 스타포스 <캐릭터 이름> [3개월|6개월|1년|전체]",
+            value=(
+                "메이플스토리 캐릭터의 스타포스 강화 기록을 조회합니다. (기간 미입력 시 최근 100회)\n"
+                "*서비스용(`live_*`) 개인 넥슨 API 토큰이 필요해양 (`븜 넥슨토큰`)*\n "
+            ),
             inline=False
         )
     elif category == "던파":

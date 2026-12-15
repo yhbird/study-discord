@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Tuple, Dict
 
 from common_exceptions.base import BotBaseException
@@ -64,9 +65,22 @@ class MapleStoryVars:
     # 다른 외형 모드 이미지를 찾을 과거 기록 일수 (하루 API 1~2회 호출) (2026-11-24, Opus 5.5)
     LOOK_MODE_IMAGE_SEARCH_DAYS = 7
     # 스타포스 최근 시도 조회 기본 설정 (2026-12-13, Gemini 4 Hydrogen)
+    # live/test 토큰별 제한, 최소 조회 시작일, 기간 옵션 추가 (2026-12-15, Gemini 4 Hydrogen)
     STARFORCE_DEFAULT_LIMIT = 100
+    STARFORCE_TEST_LIMIT = 10
     STARFORCE_API_PAGE_SIZE = 1000
     STARFORCE_SEARCH_DAYS = 30
+    STARFORCE_MIN_DATE = date(2023, 12, 27)
+    STARFORCE_LIVE_BATCH_SIZE = 40
+    STARFORCE_TEST_BATCH_SIZE = 5
+    STARFORCE_LIVE_RPS_LIMIT = 500
+    STARFORCE_TEST_RPS_LIMIT = 5
+    STARFORCE_PERIOD_OPTIONS: Dict[str, int | None] = {
+        "3개월": 90,
+        "6개월": 180,
+        "1년": 365,
+        "전체": None,
+    }
 
 class MaplestoryUrls:
     OCID = "/maplestory/v1/id"

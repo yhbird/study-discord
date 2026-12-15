@@ -71,7 +71,7 @@ SCHEDULER_ERROR_MESSAGES: ErrorMessageMap = {
 STARFORCE_ERROR_MESSAGES: ErrorMessageMap = {
     **NEXON_API_ERROR_MESSAGES,
     MapleStarforceNotFound: (
-        "최근 {search_days}일 동안 '{character_name}' 캐릭터의 스타포스 강화 기록이 없어양!"),
+        "{scope_label} 범위에서 '{character_name}' 캐릭터의 스타포스 강화 기록이 없어양!"),
     NexonAPIBadRequest: (
         "캐릭터 '{character_name}'의 스타포스 기록 조회에 실패했어양!\n"
         "자신의 넥슨 API 키를 통해서 본인 계정의 캐릭터만 조회할 수 있어양. "

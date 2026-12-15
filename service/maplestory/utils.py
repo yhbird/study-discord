@@ -124,23 +124,49 @@ class DistributeView(View):
             button.callback = callback
             self.add_item(button)
 
+def is_live_nexon_token(api_key: str) -> bool:
+    """서비스용(live_*) 넥슨 API 토큰 여부 확인 (2026-12-15, Gemini 4 Hydrogen)"""
+    return str(api_key or "").strip().startswith("live_")
+
+
+def is_test_nexon_token(api_key: str) -> bool:
+    """개발용(test_*) 넥슨 API 토큰 여부 확인 (2026-12-15, Gemini 4 Hydrogen)"""
+    return str(api_key or "").strip().startswith("test_")
+
+
+def _get_token_rps_limit(api_key: Optional[str]) -> int:
+    """토큰 접두어(live_ / test_)에 따른 초당 호출 제한(RPS) 반환 (2026-12-15, Gemini 4 Hydrogen)"""
+    if api_key and is_live_nexon_token(api_key):
+        return MapleStoryVars.STARFORCE_LIVE_RPS_LIMIT
+    if api_key and is_test_nexon_token(api_key):
+        return MapleStoryVars.STARFORCE_TEST_RPS_LIMIT
+    return NEXON_API_RPS_LIMIT
+
+
 _httpx_client: Optional[httpx.AsyncClient] = None
 _api_rate_limiter: Dict[str, APIRateLimiter] = {
-    NEXON_API_KEY : APIRateLimiter(max_calls=NEXON_API_RPS_LIMIT, period=1.0)
+    NEXON_API_KEY: APIRateLimiter(max_calls=_get_token_rps_limit(NEXON_API_KEY), period=1.0)
 }
 
+
 async def _rate_limit_request(request: httpx.Request):
-    api_key = request.headers.get("x-nxopen-api-key")
-    limiter = _api_rate_limiter.get(api_key) or APIRateLimiter(max_calls=NEXON_API_RPS_LIMIT, period=1.0)
+    """요청 헤더의 API 키별로 Rate Limiter를 캐싱해 적용 (2026-12-15, Gemini 4 Hydrogen)"""
+    api_key = request.headers.get("x-nxopen-api-key") or NEXON_API_KEY
+    limiter = _api_rate_limiter.get(api_key)
+    if limiter is None:
+        limiter = APIRateLimiter(max_calls=_get_token_rps_limit(api_key), period=1.0)
+        _api_rate_limiter[api_key] = limiter
     await limiter.acquire()
 
 
 def get_httpx_client() -> httpx.AsyncClient:
+    """Nexon Open API용 공용 httpx.AsyncClient 반환 (2026-12-15, Gemini 4 Hydrogen)"""
     global _httpx_client
     if _httpx_client is None:
         _httpx_client = httpx.AsyncClient(
             base_url=f"{NEXON_API_HOME}",
             timeout=httpx.Timeout(10.0, connect=5.0),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=50),
             event_hooks={"request": [_rate_limit_request]},
             headers={"x-nxopen-api-key": NEXON_API_KEY}
         )
@@ -3299,42 +3325,69 @@ def _is_valid_event_value(value: Any) -> bool:
     return text not in ("", "null", "none", "0", "0.0")
 
 
+def _is_flag_applied(value: Any) -> bool:
+    """destroy_defence 적용 여부 플래그를 bool로 판별 (2026-12-15, Gemini 4 Hydrogen)"""
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    text = str(value).strip().lower()
+    if text in ("", "0", "n", "no", "false", "null", "none"):
+        return False
+    if "미적용" in text or "미사용" in text:
+        return False
+    return True
+
+
 def _format_starforce_event_label(event: Dict[str, Any]) -> str:
-    """스타포스 이벤트 항목을 읽기 쉬운 문자열로 변환 (2026-12-13, Gemini 4 Hydrogen)"""
+    """스타포스 이벤트 항목을 읽기 쉬운 문자열로 변환 (2026-12-15, Gemini 4 Hydrogen)"""
     parts: List[str] = []
     cost_discount = event.get("cost_discount_rate")
-    success_rate = event.get("success_rate")
+    destroy_decrease = event.get("destroy_decrease_rate")
+    recovery_discount = event.get("recovery_cost_discount_rate")
     plus_value = event.get("plus_value")
-    event_range = event.get("starforce_event_range")
+    success_rate = event.get("success_rate")
 
     if _is_valid_event_value(cost_discount):
-        parts.append(f"비용 {cost_discount}% 할인")
-    if _is_valid_event_value(success_rate):
-        parts.append(f"확률 {success_rate}% 증가")
+        parts.append(f"강화비용 {cost_discount}% 할인")
+    if _is_valid_event_value(destroy_decrease):
+        parts.append(f"파괴확률 {destroy_decrease}% 감소")
+    if _is_valid_event_value(recovery_discount):
+        parts.append(f"흔적 복구비용 {recovery_discount}% 할인")
     if _is_valid_event_value(plus_value):
         parts.append(f"1+{plus_value}")
+    if _is_valid_event_value(success_rate):
+        if str(success_rate).strip() in ("100", "100.0"):
+            parts.append("100% 성공")
+        else:
+            parts.append(f"성공확률 {success_rate}% 증가")
 
-    label = " · ".join(parts) if parts else "스타포스 이벤트"
-    if event_range and str(event_range).strip().lower() not in ("", "null", "none"):
-        label = f"{label} ({event_range}성)"
-    return label
+    return " + ".join(parts) if parts else "스타포스 이벤트"
 
 
 def _summarize_starforce_history(
     character_name: str,
     records: List[Dict[str, Any]],
-    search_days: int,
+    scope_label: str,
 ) -> Dict[str, Any]:
-    """수집된 스타포스 강화 기록을 요약/집계 (2026-12-13, Gemini 4 Hydrogen)"""
-    total_count = len(records)
+    """수집된 스타포스 강화 기록을 요약/집계 (2026-12-15, Gemini 4 Hydrogen)"""
+    sorted_records = sorted(
+        records,
+        key=lambda r: str(r.get("date_create") or ""),
+        reverse=True,
+    )
+
+    total_count = len(sorted_records)
     success_count = 0
     fail_count = 0
     destroy_count = 0
+    destroy_defence_count = 0
+    event_applied_count = 0
     event_counts: Dict[str, int] = {}
     item_stats: Dict[str, Dict[str, Any]] = {}
     world_name = "알수없음"
 
-    for idx, record in enumerate(records):
+    for idx, record in enumerate(sorted_records):
         if idx == 0 and record.get("world_name"):
             world_name = str(record.get("world_name")).strip()
 
@@ -3346,18 +3399,22 @@ def _summarize_starforce_history(
         else:
             fail_count += 1
 
-        # 이벤트 집계
+        # 파괴방지 적용 여부 집계 (destroy_defence 직접 판별: "파괴 방지 미적용" -> False)
+        if _is_flag_applied(record.get("destroy_defence")):
+            destroy_defence_count += 1
+
+        # 이벤트 집계 (여러 이벤트 동시 진행 시 +로 조합)
         events = record.get("starforce_event_list") or []
         if events:
+            event_applied_count += 1
             labels = [_format_starforce_event_label(ev) for ev in events if isinstance(ev, dict)]
-            # 중복 라벨 제거 후 순서를 유지해 1회 시도당 하나의 이벤트 조합으로 집계
             unique_labels = list(dict.fromkeys(labels)) if labels else ["스타포스 이벤트"]
-            event_key = ", ".join(unique_labels)
+            event_key = " + ".join(unique_labels)
         else:
             event_key = "이벤트 미적용"
         event_counts[event_key] = event_counts.get(event_key, 0) + 1
 
-        # 아이템별 집계 (records는 최신순이므로 최초 등장 레코드의 after_starforce_count가 최신 상태)
+        # 아이템별 집계 (sorted_records는 최신순이므로 최초 등장 레코드의 after_starforce_count가 최신 상태)
         item_name = str(record.get("target_item") or "알 수 없음").strip()
         after_star = record.get("after_starforce_count")
         try:
@@ -3387,14 +3444,23 @@ def _summarize_starforce_history(
     sorted_events = sorted(event_counts.items(), key=lambda x: x[1], reverse=True)
     sorted_items = sorted(item_stats.values(), key=lambda x: x["attempts"], reverse=True)
 
+    latest_raw = str(sorted_records[0].get("date_create") or "") if sorted_records else ""
+    earliest_raw = str(sorted_records[-1].get("date_create") or "") if sorted_records else ""
+    latest_date = latest_raw[:10] if len(latest_raw) >= 10 else None
+    earliest_date = earliest_raw[:10] if len(earliest_raw) >= 10 else None
+
     return {
         "character_name": character_name,
         "world_name": world_name,
-        "search_days": search_days,
+        "scope_label": scope_label,
+        "earliest_date": earliest_date,
+        "latest_date": latest_date,
         "total_count": total_count,
         "success_count": success_count,
         "fail_count": fail_count,
         "destroy_count": destroy_count,
+        "destroy_defence_count": destroy_defence_count,
+        "event_applied_count": event_applied_count,
         "event_counts": sorted_events,
         "items": sorted_items,
     }
@@ -3404,9 +3470,9 @@ async def _fetch_starforce_records_for_date(
     character_name: str,
     target_date: str,
     headers: dict[str, str],
-    limit: int,
+    limit: Optional[int],
 ) -> List[Dict[str, Any]]:
-    """특정 날짜(YYYY-MM-DD)의 캐릭터 스타포스 강화 기록을 커서 끝까지 조회 (2026-12-13, Gemini 4 Hydrogen)"""
+    """특정 날짜(YYYY-MM-DD)의 캐릭터 스타포스 강화 기록을 커서 끝까지 조회 (2026-12-15, Gemini 4 Hydrogen)"""
     matched: List[Dict[str, Any]] = []
     cursor: str | None = None
 
@@ -3428,7 +3494,7 @@ async def _fetch_starforce_records_for_date(
         for record in histories:
             if str(record.get("character_name") or "").strip() == character_name:
                 matched.append(record)
-                if len(matched) >= limit:
+                if limit is not None and len(matched) >= limit:
                     return matched
 
         next_cursor = response_data.get("next_cursor")
@@ -3442,28 +3508,69 @@ async def _fetch_starforce_records_for_date(
 async def get_maple_starforce_history(
     character_name: str,
     api_key: str,
-    limit: int = MapleStoryVars.STARFORCE_DEFAULT_LIMIT,
-    search_days: int = MapleStoryVars.STARFORCE_SEARCH_DAYS,
+    limit: Optional[int] = None,
+    search_days: Optional[int] = None,
+    period: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    메이플스토리 캐릭터의 최근 스타포스 강화 기록을 조회하고 집계 (2026-12-13, Gemini 4 Hydrogen)
+    메이플스토리 캐릭터의 스타포스 강화 기록을 조회하고 집계 (2026-12-15, Gemini 4 Hydrogen)
+
+    - test_* 토큰: 최근 10회(최대 30일, 배치 5)만 수집
+    - live_* 토큰(기간 미입력): 2023-12-27까지 역순 탐색해 최근 100회 수집
+    - live_* 토큰(기간 지정): 3개월/6개월/1년/전체 범위 전체 기록 수집
 
     Args:
         character_name (str): 조회할 캐릭터 이름
         api_key (str): 개인 Nexon Open API 키
-        limit (int): 최대 수집 시도 횟수 (기본 100회)
-        search_days (int): 오늘 기준 과거 최대 조회 일수 (기본 30일)
+        limit (Optional[int]): 최대 수집 시도 횟수
+        search_days (Optional[int]): 오늘 기준 과거 최대 조회 일수
+        period (Optional[str]): 조회 기간 ('3개월', '6개월', '1년', '전체' 또는 None)
 
     Returns:
         Dict[str, Any]: 집계된 스타포스 강화 요약 데이터
     """
+    if period is not None and period not in MapleStoryVars.STARFORCE_PERIOD_OPTIONS:
+        raise ValueError(f"Unsupported starforce period: {period}")
+
     headers = {"x-nxopen-api-key": api_key}
     today_kst = datetime.now(tz=timezone("Asia/Seoul")).date()
-    collected_records: List[Dict[str, Any]] = []
-    batch_size = 5
+    max_possible_days = max(1, (today_kst - MapleStoryVars.STARFORCE_MIN_DATE).days + 1)
 
-    for start_day in range(0, search_days, batch_size):
-        end_day = min(start_day + batch_size, search_days)
+    if is_test_nexon_token(api_key):
+        effective_limit: Optional[int] = (
+            limit if limit is not None else MapleStoryVars.STARFORCE_TEST_LIMIT
+        )
+        effective_days: int = min(
+            search_days if search_days is not None else MapleStoryVars.STARFORCE_SEARCH_DAYS,
+            max_possible_days,
+        )
+        batch_size = MapleStoryVars.STARFORCE_TEST_BATCH_SIZE
+        scope_label = f"테스트 키 최근 {effective_limit}회"
+    elif period is not None:
+        period_days = MapleStoryVars.STARFORCE_PERIOD_OPTIONS[period]
+        effective_days = (
+            max_possible_days if period_days is None else min(period_days, max_possible_days)
+        )
+        effective_limit = limit
+        batch_size = MapleStoryVars.STARFORCE_LIVE_BATCH_SIZE
+        if period == "전체":
+            scope_label = f"전체 기간 ({MapleStoryVars.STARFORCE_MIN_DATE.strftime('%Y-%m-%d')}~)"
+        else:
+            scope_label = f"최근 {period}"
+    else:
+        effective_limit = limit if limit is not None else MapleStoryVars.STARFORCE_DEFAULT_LIMIT
+        effective_days = (
+            min(search_days, max_possible_days)
+            if search_days is not None
+            else max_possible_days
+        )
+        batch_size = MapleStoryVars.STARFORCE_LIVE_BATCH_SIZE
+        scope_label = f"최근 {effective_limit}회"
+
+    collected_records: List[Dict[str, Any]] = []
+
+    for start_day in range(0, effective_days, batch_size):
+        end_day = min(start_day + batch_size, effective_days)
         target_dates = [
             (today_kst - timedelta(days=day_offset)).strftime("%Y-%m-%d")
             for day_offset in range(start_day, end_day)
@@ -3471,28 +3578,34 @@ async def get_maple_starforce_history(
 
         batch_results = await asyncio.gather(
             *(
-                _fetch_starforce_records_for_date(character_name, target_date, headers, limit)
+                _fetch_starforce_records_for_date(
+                    character_name, target_date, headers, effective_limit
+                )
                 for target_date in target_dates
             )
         )
 
         for day_records in batch_results:
             collected_records.extend(day_records)
-            if len(collected_records) >= limit:
+            if effective_limit is not None and len(collected_records) >= effective_limit:
                 break
 
-        if len(collected_records) >= limit:
+        if effective_limit is not None and len(collected_records) >= effective_limit:
             break
 
     if not collected_records:
         raise MapleStarforceNotFound(
-            f"No starforce history found for {character_name} in last {search_days} days"
+            f"No starforce history found for {character_name} in {scope_label}"
         )
+
+    collected_records.sort(key=lambda r: str(r.get("date_create") or ""), reverse=True)
+    if effective_limit is not None:
+        collected_records = collected_records[:effective_limit]
 
     return _summarize_starforce_history(
         character_name=character_name,
-        records=collected_records[:limit],
-        search_days=search_days,
+        records=collected_records,
+        scope_label=scope_label,
     )
 
 

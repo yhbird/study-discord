@@ -19,7 +19,7 @@ from kafka.consumer import consume_kafka_logs
 from config import BOT_TOKEN, BOT_DEVELOPER_ID, BOT_COMMAND_PREFIX
 from config import SECRET_COMMANDS, SECRET_ADMIN_COMMAND
 from config import KAFKA_ACTIVE, DB_USE, BOT_TOKEN_RUN, POSTGRES_DSN_ASYNC
-from typing import Literal
+from typing import Literal, Optional
 
 # Matplotlib 한글 폰트 설정
 from common.plot import set_up_matplotlib_korean
@@ -194,10 +194,21 @@ async def run_api_maple_party_reward(ctx: commands.Context[BumKkiBot], amount: s
 async def run_api_maple_scheduler(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_scheduler(ctx, character_name)
 
-# 스타포스 강화 기록 조회 명령어 추가 (2026-12-13, Gemini 4 Hydrogen)
-@bot.command(name="스타포스", usage="캐릭터명", help="메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회해양. 예: `븜 스타포스 마법사악`")
-async def run_api_maple_starforce_history(ctx: commands.Context[BumKkiBot], character_name: str):
-    await map_command.maple_starforce_history(ctx, character_name)
+# 스타포스 강화 기록 조회 명령어 수정 (기간 옵션 추가) (2026-12-15, Gemini 4 Hydrogen)
+@bot.command(
+    name="스타포스",
+    usage="캐릭터명 [3개월|6개월|1년|전체]",
+    help=(
+        "메이플스토리 캐릭터의 스타포스 강화 기록을 조회해양 (기간 미입력 시 최근 100회). "
+        "예: `븜 스타포스 마법사악` 또는 `븜 스타포스 마법사악 3개월`"
+    ),
+)
+async def run_api_maple_starforce_history(
+    ctx: commands.Context[BumKkiBot],
+    character_name: str,
+    period: Optional[str] = None,
+):
+    await map_command.maple_starforce_history(ctx, character_name, period)
 
 # 넥슨 API 토큰 관리 명령어 등록 from service.nexon_token.command as tok_command (2026-10-05, Opus 5.5)
 @bot.command(name="넥슨토큰", help="개인화 기능에 쓸 넥슨 Open API 토큰을 비공개 쓰레드에서 저장, 삭제해양 (30분 뒤 자동 삭제). 예: `븜 넥슨토큰`")

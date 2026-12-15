@@ -2071,23 +2071,17 @@ async def _fetch_starforce_with_fallback(
     db: AsyncDBConnector,
     user_id: int,
     character_name: str,
-    user_tokens: dict[str, str],
-    limit: int,
-    search_days: int,
+    candidates: list[tuple[str, str]],
+    period: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """main → sub 순서로 스타포스 강화 기록을 조회 (2026-12-13, Gemini 4 Hydrogen)"""
-    candidates: list[tuple[str, str]] = [("main", user_tokens["main"])]
-    if "sub" in user_tokens:
-        candidates.append(("sub", user_tokens["sub"]))
-
+    """등록된 live_* 키 후보 순서로 스타포스 강화 기록을 조회 (2026-12-15, Gemini 4 Hydrogen)"""
     last_error: NexonAPIError | None = None
     for key_index, api_key in candidates:
         try:
             result = await get_maple_starforce_history(
                 character_name,
                 api_key=api_key,
-                limit=limit,
-                search_days=search_days,
+                period=period,
             )
             await record_token_usage(db, user_id, key_index, success=True)
             return result
@@ -2128,15 +2122,26 @@ def _truncate_field_lines(lines: list[str], max_len: int = 950) -> str:
 async def maple_starforce_history(
     ctx: commands.Context[BumKkiBot],
     character_name: str,
+    period: Optional[str] = None,
 ) -> None:
     """
-    메이플스토리 캐릭터의 최근 스타포스 강화 기록(최대 100회)을 조회 및 집계 (2026-12-13, Gemini 4 Hydrogen)
+    메이플스토리 캐릭터의 스타포스 강화 기록을 조회 및 집계 (2026-12-15, Gemini 4 Hydrogen)
 
     Args:
         ctx (commands.Context): Discord 명령어 컨텍스트
         character_name (str): 메이플스토리 캐릭터 이름
+        period (Optional[str]): 조회 기간 ('3개월', '6개월', '1년', '전체' / 미입력 시 최근 100회)
     """
     if ctx.message.author.bot:
+        return
+
+    normalized_period: Optional[str] = period.strip() if period is not None else None
+    if normalized_period is not None and normalized_period not in MapleStoryVars.STARFORCE_PERIOD_OPTIONS:
+        valid_periods = ", ".join(MapleStoryVars.STARFORCE_PERIOD_OPTIONS.keys())
+        await ctx.reply(
+            f"조회 기간은 `{valid_periods}` 중 하나로 입력해주세양!\n"
+            "기간을 생략하면 최근 100회 기록을 조회해양. 예: `븜 스타포스 마법사악` 또는 `븜 스타포스 마법사악 3개월`"
+        )
         return
 
     available, reason = is_token_feature_available(ctx.bot.db)
@@ -2156,14 +2161,34 @@ async def maple_starforce_history(
         )
         return
 
-    limit = MapleStoryVars.STARFORCE_DEFAULT_LIMIT
-    search_days = MapleStoryVars.STARFORCE_SEARCH_DAYS
+    raw_candidates: list[tuple[str, str]] = [("main", user_tokens["main"])]
+    if "sub" in user_tokens:
+        raw_candidates.append(("sub", user_tokens["sub"]))
+    candidates = [
+        (key_idx, key_val)
+        for key_idx, key_val in raw_candidates
+        if not is_test_nexon_token(key_val)
+    ]
+    if not candidates:
+        await ctx.reply(
+            "등록된 넥슨 API 키가 개발용(`test_*`) 키에양! "
+            "스타포스 기록 조회는 호출 한도 때문에 서비스용(`live_*`) API 키가 필요해양.\n"
+            "`븜 넥슨토큰`에서 `live_*` 키를 등록해주세양!"
+        )
+        return
+
+    if normalized_period == "전체":
+        scope_label = "전체 기간"
+    elif normalized_period is not None:
+        scope_label = f"최근 {normalized_period}"
+    else:
+        scope_label = f"최근 {MapleStoryVars.STARFORCE_DEFAULT_LIMIT}회"
 
     async with ctx.typing():
         try:
             summary: Dict[str, Any] = await _fetch_starforce_with_fallback(
-                db, ctx.author.id, character_name, user_tokens,
-                limit=limit, search_days=search_days,
+                db, ctx.author.id, character_name, candidates,
+                period=normalized_period,
             )
         except NexonAPIError as e:
             await handle_command_error(
@@ -2172,7 +2197,7 @@ async def maple_starforce_history(
                 expected=(MapleStarforceNotFound,),
                 reply=True,
                 character_name=character_name,
-                search_days=search_days,
+                scope_label=scope_label,
             )
             return
 
@@ -2180,22 +2205,32 @@ async def maple_starforce_history(
         success_cnt = summary["success_count"]
         fail_cnt = summary["fail_count"]
         destroy_cnt = summary["destroy_count"]
+        destroy_defence_cnt = summary["destroy_defence_count"]
+        event_applied_cnt = summary["event_applied_count"]
 
         success_rate = (success_cnt / total * 100) if total else 0.0
         fail_rate = (fail_cnt / total * 100) if total else 0.0
         destroy_rate = (destroy_cnt / total * 100) if total else 0.0
+        destroy_defence_rate = (destroy_defence_cnt / total * 100) if total else 0.0
+
+        desc_lines = [f"{summary['scope_label']} 기준 (총 **{total}회** 조회)"]
+        if summary.get("earliest_date") and summary.get("latest_date"):
+            desc_lines.append(
+                f"기록 기간: `{summary['earliest_date']} ~ {summary['latest_date']}`"
+            )
 
         embed_msg = discord.Embed(
             title=f"{summary['world_name']} 월드 {summary['character_name']} 용사님의 스타포스 기록",
-            description=f"최근 {search_days}일 이내 최대 {limit}회 시도 기준 (총 **{total}회** 조회)",
+            description="\n".join(desc_lines),
             colour=discord.Colour.from_rgb(239, 111, 148),
         )
 
-        # 상단: 성공 / 실패 / 파괴 횟수 및 비율
+        # 상단: 성공 / 실패 / 파괴 / 파괴방지 적용 횟수 및 비율
         result_text = (
             f"• **성공**: {success_cnt}회 ({success_rate:.1f}%)\n"
             f"• **실패**: {fail_cnt}회 ({fail_rate:.1f}%)\n"
-            f"• **파괴**: {destroy_cnt}회 ({destroy_rate:.1f}%)"
+            f"• **파괴**: {destroy_cnt}회 ({destroy_rate:.1f}%)\n"
+            f"• **파괴 방지 적용**: {destroy_defence_cnt}회 ({destroy_defence_rate:.1f}%)"
         )
         embed_msg.add_field(
             name="⭐ 강화 결과 요약",
@@ -2205,9 +2240,13 @@ async def maple_starforce_history(
 
         # 중단: 적용 이벤트 현황
         event_lines = [
+            f"• **이벤트 적용 시도**: 총 {event_applied_cnt}회 ({event_applied_cnt / total * 100:.1f}%)"
+            if total else "• **이벤트 적용 시도**: 총 0회 (0.0%)"
+        ]
+        event_lines.extend(
             f"• **{label}**: {cnt}회 ({cnt / total * 100:.1f}%)"
             for label, cnt in summary["event_counts"]
-        ]
+        )
         embed_msg.add_field(
             name="🎉 적용 이벤트 현황",
             value=_truncate_field_lines(event_lines) if event_lines else "조회된 이벤트 정보가 없어양.",
