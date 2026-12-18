@@ -2,10 +2,6 @@ import discord
 from discord.ext import commands
 from bot import BumKkiBot
 
-import pandas as pd
-import numpy as np
-
-from matplotlib import pyplot as plt
 from bs4 import BeautifulSoup
 
 from service.maplestory.utils import *
@@ -17,7 +13,6 @@ from common.dbconnector import AsyncDBConnector
 from common.image import convert_image_url_into_bytes
 from common.text  import preprocess_int_with_korean
 from common.time  import kst_format_now
-from common.plot  import fp_maplestory_light, fp_maplestory_bold
 from config import COMMAND_TIMEOUT, BOT_VERSION
 from service.nexon_token.utils import (
     get_decrypted_user_tokens, is_token_feature_available, record_token_usage)
@@ -863,146 +858,6 @@ async def maple_fortune_today(ctx: commands.Context[BumKkiBot], character_name: 
     await ctx.send(embed=embed)
 
 
-@with_timeout(COMMAND_TIMEOUT)
-@log_command(alt_func_name="븜 경험치v1")
-async def maple_xp_history(ctx: commands.Context[BumKkiBot], character_name: str) -> None:
-    """MapleStory 캐릭터 경험치 히스토리 조회
-
-    Args:
-        ctx (commands.Context): Discord 명령어 컨텍스트
-        character_name (str): 메이플스토리 캐릭터 이름
-
-    Returns:
-        ctx.send: matplotlib로 생성한 경험치 히스토리 그래프 이미지 첨부
-
-    Raises:
-        Exception: 캐릭터 정보 조회 실패 시 발생
-    """
-    # 캐릭터 OCID 조회
-    try:
-        character_ocid: str = await ocid_resolver.resolve(character_name)
-        character_basic_info = await get_basic_info(character_ocid)
-    # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
-    except NexonAPIError as e:
-        await handle_command_error(
-            ctx, e, NEXON_API_ERROR_MESSAGES,
-            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
-            character_name=character_name)
-
-    xp_history_data: List[Tuple[str, int, str]] = []
-
-    # 오전 6시 이전에는 2일전 날짜부터 조회
-    kst_now = kst_format_now()
-    if kst_now.hour < 6:
-        time_offset: int = 2
-    else:
-        time_offset: int = 1
-
-    try:
-        xp_history_data: List[Tuple[str, int, str]] = await get_weekly_xp_history(character_ocid, time_offset)
-    # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
-    except NexonAPIError as e:
-        await handle_command_error(
-            ctx, e, NEXON_API_ERROR_MESSAGES,
-            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
-            character_name=character_name)
-
-    # 캐릭터의 이름, 월드, 생성일 추출
-    character_world: str = (
-        str(character_basic_info.get('character_world')).strip()
-        if character_basic_info.get('character_world') is not None
-        else '알 수 없음'
-    )
-    character_date_create: str = (
-        str(character_basic_info.get('character_date_create')).strip()
-        if character_basic_info.get('character_date_create') is not None
-        else '알 수 없음'
-    )
-    if character_date_create != '알 수 없음':
-        character_date_create = character_date_create.split("T")[0]
-        character_date_create_ymd = character_date_create.split("-")
-        character_date_create_str: str = (
-            f"{int(character_date_create_ymd[0])}년 "
-            f"{int(character_date_create_ymd[1])}월 "
-            f"{int(character_date_create_ymd[2])}일"
-        )
-    else:
-        character_date_create_str = "알 수 없음"
-
-    if not xp_history_data or len(xp_history_data) == 0:
-        await ctx.send(f"캐릭터 '{character_name}'의 경험치 히스토리 정보를 찾을 수 없어양!")
-        return
-    
-    else:
-        # 경험치 히스토리 그래프 제목 생성
-        plot_title: str = f"{character_world}월드 '{character_name}' 용사님의 1주간 경험치 추세"
-
-        # 경험치 히스토리 데이터 전처리
-        plot_data = []
-        for date, lvl, exp in xp_history_data:
-            exp_rate = float(exp.replace("%", ""))
-            plot_data.append({"date": date, "level": lvl, "exp_rate": exp_rate})
-
-        df = pd.DataFrame(plot_data)
-        df["date"] = pd.to_datetime(df["date"]).dt.date
-        df = df.sort_values("date")
-
-        # label 설정
-        labels = [f"{d.month}월 {d.day}일" for d in df["date"]]
-        x = np.arange(len(df))
-        y = df["exp_rate"].astype(float).to_numpy()
-        lv = df["level"].astype(int).to_numpy()
-
-        fig = plt.figure(figsize=(8, 3), dpi=160)
-        ax = plt.gca()
-        ylim_btm: float = 12.5  # 최소 높이 보정용 픽셀값
-
-        for xi, yi, lvl in zip(x, y, lv):
-            bar_h = yi + ylim_btm
-
-            # bar 생성
-            ax.bar(xi, bar_h, width=0.6, linewidth=0, zorder=2, alpha=0.7, color='#8FD19E',)
-
-            # 경험치 퍼센트 라벨 (실제 값 표시)
-            ax.annotate(f"{yi:.3f}%", xy=(xi, bar_h), xytext=(0, 5),
-                        textcoords="offset points",
-                        ha="center", va="bottom",
-                        fontsize=8, weight='bold', zorder=3)
-            
-            # 레벨 라벨
-            ax.annotate(f"Lv.{lvl}", xy=(xi, bar_h), xytext=(0, -11),
-                        textcoords="offset points",
-                        ha="center", va="bottom",
-                        fontsize=6, zorder=3)
-            
-        # 축/격자 스타일 설정
-        ax.set_xticks(x, labels, fontproperties=fp_maplestory_light, fontsize=8)
-        ylim_top = max(75.0, float(y.max())) * 1.35 + ylim_btm
-        ax.set_ylim(0, ylim_top)
-        ax.set_yticks([])
-        ax.grid(axis="y", which="major", linewidth=0.6, alpha= 0.15, zorder=1)
-        ax.axhline(0, linewidth=0.8, color="#666666", alpha=0.4)
-
-        # 프레임 스타일 설정
-        for spine in ["top", "right", "left"]:
-            ax.spines[spine].set_visible(False)
-        ax.spines["bottom"].set_alpha(0.4)
-
-        # 제목 설정
-        ax.set_title(plot_title, fontproperties=fp_maplestory_bold, fontsize=16, pad=8)
-
-        buffer = io.BytesIO()
-        plt.savefig(buffer, format="png", bbox_inches="tight")
-        plt.close(fig)
-        buffer.seek(0)
-
-        # Discord Embed 메시지 생성
-        now_kst: str = datetime.now(tz=timezone("Asia/Seoul")).strftime("%Y%m%d")
-        file = discord.File(buffer, filename=f"{character_ocid}_{now_kst}.png")
-        await ctx.send(content=f"캐릭터 생성일: {character_date_create_str}", file=file)
-        buffer.close()
-
-
 def _format_beauty_description(current_beauty_info: Dict[str, Dict[str, str] | None]) -> str:
     """뷰티(헤어/얼굴/스킨) 정보를 Embed 문자열로 변환 (2026-11-23, Opus 5.5)
 
@@ -1277,170 +1132,18 @@ async def maple_cash_equipment_info(ctx: commands.Context[BumKkiBot], character_
 
 
 @with_timeout(COMMAND_TIMEOUT)
-@log_command(alt_func_name="븜 경험치v2")
-async def maple_xp_history_v2(ctx: commands.Context[BumKkiBot], character_name: str) -> None:
-    """MapleStory 캐릭터 경험치 히스토리 조회v2
-
-    Args:
-        ctx (commands.Context): Discord 명령어 컨텍스트
-        character_name (str): 메이플스토리 캐릭터 이름
-
-    Returns:
-        ctx.send: matplotlib로 생성한 경험치 히스토리 그래프 이미지 첨부
-
-    Raises:
-        Exception: 캐릭터 정보 조회 실패 시 발생
-    """
-    # 캐릭터 OCID 조회
-    try:
-        character_ocid: str = await ocid_resolver.resolve(character_name)
-        character_basic_info = await get_basic_info(character_ocid)
-    # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
-    except NexonAPIError as e:
-        await handle_command_error(
-            ctx, e, NEXON_API_ERROR_MESSAGES,
-            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
-            character_name=character_name)
-
-    xp_history_data: List[Tuple[str, int, str]] = []
-
-    # 캐릭터 생성일
-    character_date_create_str: str | Literal["알 수 없음"] = (
-        str(character_basic_info.get('character_date_create')).strip()
-        if character_basic_info.get('character_date_create') is not None
-        else '알 수 없음'
-    )
-
-    if character_date_create_str != '알 수 없음':
-        character_date_create: datetime | None = datetime.strptime(
-            character_date_create_str.split("T")[0], "%Y-%m-%d"
-        )
-    else:
-        character_date_create: datetime | None = None
-
-    try:
-        xp_history_data: List[Tuple[str, int, str]] = await get_weekly_xp_history_v2(
-            character_ocid=character_ocid, search_end=character_date_create
-        )
-
-    # 안내 메시지는 exceptions.py 맵 사용 (2026-10-08, Opus 5.5)
-    except NexonAPIError as e:
-        await handle_command_error(
-            ctx, e, NEXON_API_ERROR_MESSAGES,
-            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
-            character_name=character_name)
-    
-     # 캐릭터의 이름, 월드, 생성일 추출
-    character_world: str = (
-        str(character_basic_info.get('character_world')).strip()
-        if character_basic_info.get('character_world') is not None
-        else '알 수 없음'
-    )
-
-    if isinstance(character_date_create_str, str):
-        character_date_create_out : str = character_date_create_str.split("T")[0]
-        character_date_create_ymd = character_date_create_out.split("-")
-        character_date_create_str: str = (
-            f"{int(character_date_create_ymd[0])}년 "
-            f"{int(character_date_create_ymd[1])}월 "
-            f"{int(character_date_create_ymd[2])}일"
-        )
-    else:
-        character_date_create_str = "알 수 없음"
-
-    if not xp_history_data or len(xp_history_data) == 0:
-        await ctx.send(f"캐릭터 '{character_name}'의 경험치 히스토리 정보를 찾을 수 없어양!")
-        return
-    
-    else:
-        # 경험치 히스토리 그래프 제목 생성
-        plot_title: str = f"{character_world}월드 '{character_name}' 용사님의 1주간 경험치 추세"
-
-        # 경험치 히스토리 데이터 전처리
-        plot_data = []
-        for date, lvl, exp in xp_history_data:
-            exp_rate = float(exp.replace("%", ""))
-            plot_data.append({"date": date, "level": lvl, "exp_rate": exp_rate})
-
-        df = pd.DataFrame(plot_data)
-        df["date"] = pd.to_datetime(df["date"]).dt.date
-        df = df.sort_values("date")
-
-        # label 설정
-        labels: List[str] = []
-        for d in df["date"]:
-            if d.year == kst_format_now().year:
-                # 올해 데이터일 경우 년도 생략
-                labels.append(f"{d.month}월 {d.day}일")
-            else:
-                labels.append(f"{d.year}년 {d.month}월 {d.day}일")
-        x = np.arange(len(df))
-        y = df["exp_rate"].astype(float).to_numpy()
-        lv = df["level"].astype(int).to_numpy()
-
-        fig = plt.figure(figsize=(8, 3), dpi=160)
-        ax = plt.gca()
-        ylim_btm: float = 12.5  # 최소 높이 보정용 픽셀값
-
-        for xi, yi, lvl in zip(x, y, lv):
-            bar_h = yi + ylim_btm
-
-            # bar 생성
-            ax.bar(xi, bar_h, width=0.6, linewidth=0, zorder=2, alpha=0.7, color='#8FD19E',)
-
-            # 경험치 퍼센트 라벨 (실제 값 표시)
-            ax.annotate(f"{yi:.3f}%", xy=(xi, bar_h), xytext=(0, 5),
-                        textcoords="offset points",
-                        ha="center", va="bottom",
-                        fontsize=8, weight='bold', zorder=3)
-            
-            # 레벨 라벨
-            ax.annotate(f"Lv.{lvl}", xy=(xi, bar_h), xytext=(0, -11),
-                        textcoords="offset points",
-                        ha="center", va="bottom",
-                        fontsize=6, zorder=3)
-            
-        # 축/격자 스타일 설정
-        ax.set_xticks(x, labels, fontproperties=fp_maplestory_light, fontsize=8)
-        ylim_top = max(75.0, float(y.max())) * 1.35 + ylim_btm
-        ax.set_ylim(0, ylim_top)
-        ax.set_yticks([])
-        ax.grid(axis="y", which="major", linewidth=0.6, alpha= 0.15, zorder=1)
-        ax.axhline(0, linewidth=0.8, color="#666666", alpha=0.4)
-
-        # 프레임 스타일 설정
-        for spine in ["top", "right", "left"]:
-            ax.spines[spine].set_visible(False)
-        ax.spines["bottom"].set_alpha(0.4)
-
-        # 제목 설정
-        ax.set_title(plot_title, fontproperties=fp_maplestory_bold, fontsize=16, pad=8)
-
-        buffer = io.BytesIO()
-        plt.savefig(buffer, format="png", bbox_inches="tight")
-        plt.close(fig)
-        buffer.seek(0)
-
-        # Discord Embed 메시지 생성
-        now_kst: str = datetime.now(tz=timezone("Asia/Seoul")).strftime("%Y%m%d")
-        file = discord.File(buffer, filename=f"{character_ocid}_{now_kst}.png")
-        await ctx.send(content=f"캐릭터 생성일: {character_date_create_str}", file=file)
-        buffer.close()
-
-
-@with_timeout(COMMAND_TIMEOUT)
-@log_command(alt_func_name="븜 경험치v3")
-async def maple_xp_history_v3(
+@log_command(alt_func_name="븜 경험치")
+async def maple_xp_history(
     ctx: commands.Context[BumKkiBot],
     character_name: str,
-    mode: Optional[str] = None,
 ) -> None:
-    """MapleStory 캐릭터 경험치 히스토리 조회v3 (2026-12-18, Gemini 4 Neon)
+    """MapleStory 캐릭터 경험치 히스토리 조회 (2026-12-19, Gemini 4 Neon)
+
+    구버전 v1/v2 및 text 모드 테스트를 제거하고, v3를 정식 븜 경험치 명령어로 전환했습니다. (2026-12-19, Gemini 4 Neon)
 
     Args:
         ctx (commands.Context): Discord 명령어 컨텍스트
         character_name (str): 메이플스토리 캐릭터 이름
-        mode (Optional[str]): A/B 테스트용 표시 모드 ('text'/'b'면 B안 텍스트 출력, 기본 A안 이미지 내장)
 
     Returns:
         ctx.send: matplotlib로 생성한 경험치 히스토리 그래프 이미지 첨부
@@ -1486,7 +1189,7 @@ async def maple_xp_history_v3(
         created_date_text = "생성일 -"
 
     try:
-        xp_history_data: List[Tuple[str, int, int, str]] = await get_weekly_xp_history_v3(
+        xp_history_data: List[Tuple[str, int, int, str]] = await get_weekly_xp_history(
             character_ocid=character_ocid, search_end=character_date_create
         )
     except NexonAPIError as e:
@@ -1508,7 +1211,6 @@ async def maple_xp_history_v3(
     level_exp_map = await load_maple_level_exp_map(getattr(ctx.bot, "db", None))
     prediction = predict_maple_level_up(xp_history_data, level_exp_map=level_exp_map)
 
-    use_text_mode = (mode or "").strip().lower() in ("text", "b")
     plot_title: str = f"{character_world}월드 '{character_name}' 용사님의 경험치 추세"
 
     buffer = await generate_xp_history_chart(
@@ -1518,13 +1220,11 @@ async def maple_xp_history_v3(
         queried_at_text=queried_at_text,
         prediction=prediction,
         theme="auto",
-        show_summary_in_image=not use_text_mode,
     )
 
     now_kst: str = now_kst_dt.strftime("%Y%m%d")
     file = discord.File(buffer, filename=f"{character_ocid}_{now_kst}.png")
-    content_text = format_xp_prediction_text(prediction) if use_text_mode else None
-    await ctx.send(content=content_text, file=file)
+    await ctx.send(file=file)
     buffer.close()
 
 

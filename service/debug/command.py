@@ -230,12 +230,7 @@ async def deb_help(ctx: commands.Context[BumKkiBot], category: str = None):
         )
         embed.add_field(
             name="븜 경험치 <캐릭터 이름>",
-            value="메이플스토리 캐릭터의 경험치 그래프를 조회합니다.\n*최근 7일간 경험치 변화를 그래프로 보여줘양*\n ",
-            inline=False
-        )
-        embed.add_field(
-            name="븜 경험치v1 <캐릭터 이름>",
-            value="메이플스토리 캐릭터의 경험치 그래프를 조회합니다. (구버전)\n*최근 7일간 경험치 변화를 그래프로 보여줘양*\n ",
+            value="메이플스토리 캐릭터의 경험치 그래프와 레벨업 예정일을 조회합니다.\n*최근 경험치 변화와 다음 레벨업 예상 날짜를 그래프로 보여줘양*\n ",
             inline=False
         )
         embed.add_field(

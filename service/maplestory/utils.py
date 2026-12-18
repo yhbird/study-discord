@@ -37,7 +37,6 @@ from common.image import ImageTools, ImageBaseConfig
 from common.time import parse_iso_string, is_daytime_kst, kst_format_now
 from common.image import convert_image_url_into_bytes
 from common.plot import fp_maplestory_light, fp_maplestory_bold
-from common.text import preprocess_int_with_korean
 from common.dbconnector import AsyncDBConnector
 from bot_logger import logger
 
@@ -816,140 +815,13 @@ def maple_pick_fortune(seed: int) -> str:
     return "\n".join(fortune_result)
 
 
-async def get_weekly_xp_history(character_ocid: str, time_delta: int = 2) -> List[Tuple[str, int, str]]:
-    """메이플 스토리 캐릭터의 1주일 간 경험치 추세 데이터 수집
-    
-    Args:
-        character_ocid (str): 캐릭터 고유 ID
-        time_delta (int): N일전 날짜부터 조회
-
-    Returns:
-        List[Tuple[str, int, float]]: 날짜, 레벨, 경험치 퍼센트 데이터 (1주일치)
-        (예: ("2023-10-01", 250, "75.321%"))
-
-    Raises:
-        1일전 데이터 호출 실패한 경우: 2일전 데이터 호출
-        NexonAPIError: API 호출 오류
-
-    Reference:
-        https://openapi.nexon.com/ko/game/maplestory/?id=14
-    """
-
-    start_date = datetime.now(tz=timezone("Asia/Seoul")).date()
-    date_list: List[str] = [
-        (start_date - timedelta(days=time_delta + i)).strftime("%Y-%m-%d") for i in range(7)
-    ]
-    return_data: List[Tuple[str, int, str]] = []
-
-    for param_date in date_list:
-        request_service_url: str = MaplestoryUrls.BASIC_INFO
-        request_url: str = f"{NEXON_API_HOME}{request_service_url}?ocid={character_ocid}&date={param_date}"
-        response_data: dict = await general_request_handler_nexon(request_url)
-        character_level: int = (
-            int(response_data.get("character_level", -1))
-            if response_data.get("character_level") is not None
-            else -1
-        )
-        character_exp_rate: str = (
-            str(response_data.get("character_exp_rate")).strip()
-            if response_data.get("character_exp_rate") is not None
-            else "0.000%"
-        )
-        return_data.append((param_date, character_level, character_exp_rate))
-
-    return return_data
-
-
-async def get_weekly_xp_history_v2(character_ocid: str, search_end: datetime | None) -> List[Tuple[str, int, str]]:
-    """메이플 스토리 캐릭터의 1주일 간 경험치 추세 데이터 수집_v2
-    
-    Args:
-        character_ocid (str): 캐릭터 고유 ID
-        search_end (Optional[datetime]): 검색 중단 위치
-
-
-    Returns:
-        List[Tuple[str, int, float]]: 날짜, 레벨, 경험치 퍼센트 데이터 (1주일치)
-        (예: ("2023-10-01", 250, "75.321%"))
-
-    Raises:
-        1일전 데이터 호출 실패한 경우: 2일전 데이터 호출
-        NexonAPIError: API 호출 오류
-
-    Notes:
-        search_end는 자동으로 캐릭터의 생성날짜 or API 서비스 오픈날짜로 설정
-
-    Reference:
-        https://openapi.nexon.com/ko/game/maplestory/?id=14
-    """
-
-    kst_now: datetime = datetime.now(tz=timezone("Asia/Seoul"))
-    start_date = kst_now.date()
-
-    if search_end < API_MAX_DATE_SEARCH_END or search_end is None:
-        search_end = API_MAX_DATE_SEARCH_END
-
-    search_index_date = start_date
-    search_end_date = search_end.date()
-    return_data: List[Tuple[str, int, str]] = []
-    search_flag_exp = 0
-
-    # 경험치 변동이 있는 최근 7일치 데이터 수집
-    while len(return_data) < 7 and search_index_date >= search_end_date:
-        index_date_offset: int = 1
-        index_date: Optional[str] = None if search_index_date == start_date else search_index_date.strftime("%Y-%m-%d")
-
-        # 리프한 캐릭터는 OCID가 변경되어 더이상 조회 불가
-        basic_info_data: dict = await get_basic_info(ocid=character_ocid, date_param=None or index_date)
-        if not basic_info_data:
-            break
-
-        character_level: int = (
-            int(basic_info_data.get("character_level", -1))
-            if basic_info_data.get("character_level") is not None
-            else -1
-        )
-        character_exp_rate: str = (
-            str(basic_info_data.get("character_exp_rate")).strip()
-            if basic_info_data.get("character_exp_rate") is not None
-            else "0.000%"
-        )
-        character_exp: int = (
-            int(basic_info_data.get("character_exp", -1))
-            if basic_info_data.get("character_exp") is not None
-            else -1
-        )
-
-        # 경험치가 변동된 경우에만 데이터 추가
-        if kst_now.hour < 3 and index_date is None:
-            index_date = (search_index_date - timedelta(days=1)).strftime("%Y-%m-%d")
-            index_date_offset: int = 2
-
-        if index_date is None:
-            index_date = search_index_date.strftime("%Y-%m-%d")
-        if character_exp != search_flag_exp:
-            return_data.append((index_date, character_level, character_exp_rate))
-            search_flag_exp = character_exp
-
-        # 7일치 데이터 수집 완료 시 종료
-        if len(return_data) >= 7:
-            break
-
-        # 검색 종료일 도달 시 종료
-        if search_index_date == search_end_date:
-            break
-        
-        # 랭킹집계 시간이면, 2일전으로 이동한다. (4시 이후에는 1일 전으로 이동)
-        search_index_date -= timedelta(days=index_date_offset)
-
-    return return_data
-
-
-async def get_weekly_xp_history_v3(
+async def get_weekly_xp_history(
     character_ocid: str,
     search_end: datetime | None,
 ) -> List[Tuple[str, int, int, str]]:
-    """메이플 스토리 캐릭터의 1주일 간 경험치 추세 데이터 수집_v3 (2026-12-18, Gemini 4 Neon)
+    """메이플 스토리 캐릭터의 1주일 간 경험치 추세 데이터 수집 (2026-12-19, Gemini 4 Neon)
+
+    구버전 v1/v2 제거 후 v3 로직을 정식 get_weekly_xp_history로 승격했습니다. (2026-12-19, Gemini 4 Neon)
 
     Args:
         character_ocid (str): 캐릭터 고유 ID
@@ -1242,38 +1114,6 @@ def _format_compact_exp_korean(exp_val: float | int) -> str:
     return f"{val:,}"
 
 
-def format_xp_prediction_text(prediction: Optional[Dict[str, Any]]) -> str:
-    """B안(텍스트 출력) 및 요약 안내용 레벨업 예측 메시지를 생성합니다. (2026-12-18, Gemini 4 Neon)"""
-    if prediction is None:
-        return "최근 7회 경험치 변동 기록이 모이지 않아 레벨업 예정일을 계산할 수 없어양!"
-
-    source_note = (
-        " *(요구 경험치 역산 추정 기준)*"
-        if prediction.get("exp_table_source") == "estimated"
-        else ""
-    )
-    elapsed_days = prediction["elapsed_days"]
-    daily_rate = prediction["daily_avg_rate"]
-    daily_exp_str = preprocess_int_with_korean(max(0, int(round(prediction["daily_avg_exp"]))))
-
-    if not prediction.get("can_predict"):
-        if prediction.get("reason") == "too_long":
-            return (
-                f"**Lv.{prediction['next_level']} 예상 레벨업:** 예측 불가 (999일 초과)\n"
-                f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p ({daily_exp_str}){source_note}"
-            )
-        return (
-            f"**Lv.{prediction['next_level']} 예상 레벨업:** 예측 불가 (경험치 증가 없음)\n"
-            f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p{source_note}"
-        )
-
-    return (
-        f"**Lv.{prediction['next_level']} 예상 레벨업:** {prediction['expected_level_up_date']} "
-        f"(약 {prediction['days_to_level_up']}일 후)\n"
-        f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p ({daily_exp_str}){source_note}"
-    )
-
-
 def render_xp_history_chart_sync(
     xp_history_data: List[Tuple[str, int, int, str]],
     plot_title: str,
@@ -1281,9 +1121,11 @@ def render_xp_history_chart_sync(
     queried_at_text: str,
     prediction: Optional[Dict[str, Any]] = None,
     theme: Literal["auto", "light", "dark"] = "auto",
-    show_summary_in_image: bool = True,
 ) -> bytes:
-    """메이플스토리 1주간 경험치 히스토리 그래프 PNG 바이트를 동기 생성합니다. (2026-12-18, Gemini 4 Neon)"""
+    """메이플스토리 1주간 경험치 히스토리 그래프 PNG 바이트를 동기 생성합니다. (2026-12-19, Gemini 4 Neon)
+
+    text 모드 테스트 제거에 따라 show_summary_in_image 파라미터를 삭제했습니다. (2026-12-19, Gemini 4 Neon)
+    """
     resolved_theme = ("light" if is_daytime_kst() else "dark") if theme == "auto" else theme
 
     if resolved_theme == "dark":
@@ -1333,7 +1175,7 @@ def render_xp_history_chart_sync(
     levels = [lvl for _, lvl, _, _ in rows]
     rates = [rate for _, _, _, rate in rows]
 
-    has_summary_box = show_summary_in_image and (prediction is not None)
+    has_summary_box = prediction is not None
     fig_height = 4.45 if has_summary_box else 3.85
     fig = Figure(figsize=(8.6, fig_height), dpi=180, facecolor=palette["fig_bg"])
     canvas = FigureCanvasAgg(fig)
@@ -1518,9 +1360,11 @@ async def generate_xp_history_chart(
     queried_at_text: str,
     prediction: Optional[Dict[str, Any]] = None,
     theme: Literal["auto", "light", "dark"] = "auto",
-    show_summary_in_image: bool = True,
 ) -> io.BytesIO:
-    """경험치 히스토리 그래프 이미지를 비동기로 생성하여 BytesIO로 반환합니다. (2026-12-18, Gemini 4 Neon)"""
+    """경험치 히스토리 그래프 이미지를 비동기로 생성하여 BytesIO로 반환합니다. (2026-12-19, Gemini 4 Neon)
+
+    text 모드 테스트 제거에 따라 show_summary_in_image 파라미터를 삭제했습니다. (2026-12-19, Gemini 4 Neon)
+    """
     png_bytes = await asyncio.to_thread(
         render_xp_history_chart_sync,
         xp_history_data=xp_history_data,
@@ -1529,7 +1373,6 @@ async def generate_xp_history_chart(
         queried_at_text=queried_at_text,
         prediction=prediction,
         theme=theme,
-        show_summary_in_image=show_summary_in_image,
     )
     output = io.BytesIO(png_bytes)
     output.seek(0)

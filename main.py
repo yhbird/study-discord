@@ -166,17 +166,9 @@ async def run_api_ability_info(ctx: commands.Context[BumKkiBot], character_name:
 async def run_api_maple_fortune_today(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_fortune_today(ctx, character_name)
 
-@bot.command(name="경험치", usage="캐릭터명", help="메이플스토리 캐릭터의 1주간 경험치 히스토리를 조회해양. 예: `븜 경험치 마법사악`")
+# 경험치 추세 및 레벨업 예정일 조회 명령어 (2026-12-19, Gemini 4 Neon)
+@bot.command(name="경험치", usage="캐릭터명", help="메이플스토리 캐릭터의 경험치 추세와 레벨업 예정일을 조회해양. 예: `븜 경험치 마법사악`")
 async def run_api_maple_xp_history(ctx: commands.Context[BumKkiBot], character_name: str):
-    await map_command.maple_xp_history_v2(ctx, character_name)
-
-# 경험치 추세 개선 및 레벨업 예정일 예측 테스트 명령어 (2026-12-18, Gemini 4 Neon)
-@bot.command(name="경험치v3", usage="캐릭터명 [text]", help="메이플스토리 캐릭터의 경험치 추세와 레벨업 예정일을 조회해양. (테스트) 예: `븜 경험치v3 마법사악`")
-async def run_api_maple_xp_history_v3(ctx: commands.Context[BumKkiBot], character_name: str, mode: Optional[str] = None):
-    await map_command.maple_xp_history_v3(ctx, character_name, mode=mode)
-
-@bot.command(name="경험치v1", usage="캐릭터명", help="메이플스토리 캐릭터의 1주간 경험치 히스토리를 조회해양. (구버전) 예: `븜 경험치 마법사악`")
-async def run_api_maple_xp_history_v1(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_xp_history(ctx, character_name)
 
 @bot.command(name="코디", usage="캐릭터명", help="메이플스토리 캐릭터의 현재 코디 이미지를 조회해양. 예: `븜 코디 마법사악`")
