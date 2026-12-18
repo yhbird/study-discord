@@ -15,12 +15,14 @@ from discord.ext import tasks
 from bot_logger import logger
 from config import MEMORY_CLEAR_INTERVAL
 from config import PRESENCE_UPDATE_INTERVAL
+from config import NOAA_UPDATE_INTERVAL
 from config import SECRET_COMMANDS
 from typing import List, Literal
     
 # Emoji 메시지 처리 함수
 from common_exceptions.client_exceptions import WebhookETCError, WebhookNoPermissionError
 from common.image import async_convert_image_url_into_bytes, async_upscale_emoji_image
+from common.time import refresh_sun_times
 from common.webhook import send_msg_as_pretend_user
 
 CUSTOM_EMOJI_PATTERN = re.compile(r'^<(a?):(\w+):(\d+)>$')
@@ -58,6 +60,17 @@ async def auto_clear_memory():
     logger.info(f"Memory clear")
     gc.collect()
     logger.info(f"Current memory usage: {mem_usage:.2f} MB")
+
+
+# 일출/일몰 시간 주기적 갱신 (2026-12-18, Gemini 4 Neon)
+@tasks.loop(minutes=NOAA_UPDATE_INTERVAL)
+async def auto_update_sun_times():
+    sun_times = refresh_sun_times()
+    logger.info(
+        "Updated KST sun times: sunrise=%s, sunset=%s",
+        sun_times["sunrise"].strftime("%Y-%m-%d %H:%M"),
+        sun_times["sunset"].strftime("%Y-%m-%d %H:%M"),
+    )
 
 
 # 봇 현재상태 주기적 갱신

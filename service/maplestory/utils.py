@@ -34,8 +34,16 @@ from common_exceptions.client_exceptions import *
 from service.maplestory.exceptions import (
     MapleSchedulerNotRegistered, MapleStarforceNotFound)
 from common.image import ImageTools, ImageBaseConfig
-from common.time import parse_iso_string
+from common.time import parse_iso_string, is_daytime_kst, kst_format_now
 from common.image import convert_image_url_into_bytes
+from common.plot import fp_maplestory_light, fp_maplestory_bold
+from common.text import preprocess_int_with_korean
+from common.dbconnector import AsyncDBConnector
+from bot_logger import logger
+
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.patches import FancyBboxPatch
 
 from typing import Literal, Optional, Dict, List, Tuple, Any, Callable, Awaitable
 
@@ -935,6 +943,597 @@ async def get_weekly_xp_history_v2(character_ocid: str, search_end: datetime | N
         search_index_date -= timedelta(days=index_date_offset)
 
     return return_data
+
+
+async def get_weekly_xp_history_v3(
+    character_ocid: str,
+    search_end: datetime | None,
+) -> List[Tuple[str, int, int, str]]:
+    """메이플 스토리 캐릭터의 1주일 간 경험치 추세 데이터 수집_v3 (2026-12-18, Gemini 4 Neon)
+
+    Args:
+        character_ocid (str): 캐릭터 고유 ID
+        search_end (Optional[datetime]): 검색 중단 위치
+
+    Returns:
+        List[Tuple[str, int, int, str]]: 날짜, 레벨, 경험치(int), 경험치 퍼센트 데이터 (최대 7건)
+        (예: ("2026-12-18", 285, 123456789, "75.321%"))
+
+    Raises:
+        1일전 데이터 호출 실패한 경우: 2일전 데이터 호출
+        NexonAPIError: API 호출 오류
+
+    Notes:
+        search_end는 자동으로 캐릭터의 생성날짜 or API 서비스 오픈날짜로 설정
+
+    Reference:
+        https://openapi.nexon.com/ko/game/maplestory/?id=14
+    """
+
+    kst_now: datetime = datetime.now(tz=timezone("Asia/Seoul"))
+    start_date = kst_now.date()
+
+    if search_end is None or search_end < API_MAX_DATE_SEARCH_END:
+        search_end = API_MAX_DATE_SEARCH_END
+
+    search_index_date = start_date
+    search_end_date = search_end.date()
+    return_data: List[Tuple[str, int, int, str]] = []
+    search_flag_exp = 0
+
+    # 경험치 변동이 있는 최근 7일치 데이터 수집
+    while len(return_data) < 7 and search_index_date >= search_end_date:
+        index_date_offset: int = 1
+        index_date: Optional[str] = None if search_index_date == start_date else search_index_date.strftime("%Y-%m-%d")
+
+        # 리프한 캐릭터는 OCID가 변경되어 더이상 조회 불가
+        basic_info_data: dict = await get_basic_info(ocid=character_ocid, date_param=None or index_date)
+        if not basic_info_data:
+            break
+
+        character_level: int = (
+            int(basic_info_data.get("character_level", -1))
+            if basic_info_data.get("character_level") is not None
+            else -1
+        )
+        character_exp_rate: str = (
+            str(basic_info_data.get("character_exp_rate")).strip()
+            if basic_info_data.get("character_exp_rate") is not None
+            else "0.000%"
+        )
+        character_exp: int = (
+            int(basic_info_data.get("character_exp", -1))
+            if basic_info_data.get("character_exp") is not None
+            else -1
+        )
+
+        # 경험치가 변동된 경우에만 데이터 추가
+        if kst_now.hour < 3 and index_date is None:
+            index_date = (search_index_date - timedelta(days=1)).strftime("%Y-%m-%d")
+            index_date_offset: int = 2
+
+        if index_date is None:
+            index_date = search_index_date.strftime("%Y-%m-%d")
+        if character_exp != search_flag_exp:
+            return_data.append((index_date, character_level, character_exp, character_exp_rate))
+            search_flag_exp = character_exp
+
+        # 7일치 데이터 수집 완료 시 종료
+        if len(return_data) >= 7:
+            break
+
+        # 검색 종료일 도달 시 종료
+        if search_index_date == search_end_date:
+            break
+        
+        # 랭킹집계 시간이면, 2일전으로 이동한다. (4시 이후에는 1일 전으로 이동)
+        search_index_date -= timedelta(days=index_date_offset)
+
+    return return_data
+
+
+_MAPLE_LEVEL_EXP_CACHE: Dict[int, int] = {}
+_MAPLE_LEVEL_EXP_CACHE_EXPIRES_AT: float = 0.0
+_MAPLE_LEVEL_EXP_CACHE_TTL_SEC: int = 3600
+_MAPLE_LEVEL_EXP_EMPTY_TTL_SEC: int = 300
+
+
+async def load_maple_level_exp_map(db: Optional[AsyncDBConnector]) -> Dict[int, int]:
+    """app_meta.maple_level_exp에서 레벨별 필요 경험치 맵을 TTL 캐시로 조회합니다. (2026-12-18, Gemini 4 Neon)"""
+    global _MAPLE_LEVEL_EXP_CACHE, _MAPLE_LEVEL_EXP_CACHE_EXPIRES_AT
+
+    now_mono = time.monotonic()
+    if now_mono < _MAPLE_LEVEL_EXP_CACHE_EXPIRES_AT:
+        return dict(_MAPLE_LEVEL_EXP_CACHE)
+
+    if db is None or not db.is_available():
+        return {}
+
+    try:
+        loaded_map = await db.get_maple_level_exp_map()
+        _MAPLE_LEVEL_EXP_CACHE = dict(loaded_map)
+        ttl = _MAPLE_LEVEL_EXP_CACHE_TTL_SEC if _MAPLE_LEVEL_EXP_CACHE else _MAPLE_LEVEL_EXP_EMPTY_TTL_SEC
+        _MAPLE_LEVEL_EXP_CACHE_EXPIRES_AT = now_mono + ttl
+        return dict(_MAPLE_LEVEL_EXP_CACHE)
+    except Exception as exc:
+        logger.warning(f"Failed to load app_meta.maple_level_exp: {exc}")
+        _MAPLE_LEVEL_EXP_CACHE_EXPIRES_AT = now_mono + _MAPLE_LEVEL_EXP_EMPTY_TTL_SEC
+        return {}
+
+
+def _parse_exp_rate_pct(exp_rate_raw: str | float | int) -> float:
+    """경험치 퍼센트 문자열('75.321%')을 float로 변환합니다. (2026-12-18, Gemini 4 Neon)"""
+    if isinstance(exp_rate_raw, (int, float)):
+        return float(exp_rate_raw)
+    cleaned = str(exp_rate_raw).replace("%", "").strip()
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+
+def _resolve_required_exp_for_level(
+    level: int,
+    level_exp_map: Optional[Dict[int, int]],
+    records_by_level: Dict[int, List[Tuple[int, float]]],
+) -> Tuple[Optional[int], bool]:
+    """레벨별 요구 경험치를 DB 우선으로 조회하고 없으면 API 수치 역산으로 추정합니다. (2026-12-18, Gemini 4 Neon)
+
+    Returns:
+        Tuple[Optional[int], bool]: (요구 경험치, 역산 추정 여부)
+    """
+    if level_exp_map and level in level_exp_map and level_exp_map[level] > 0:
+        return int(level_exp_map[level]), False
+
+    candidates = records_by_level.get(level, [])
+    high_rate_candidates = [(exp_val, rate) for exp_val, rate in candidates if exp_val > 0 and rate >= 1.0]
+    chosen = max(high_rate_candidates, key=lambda item: item[1], default=None)
+    if chosen is None:
+        positive_candidates = [(exp_val, rate) for exp_val, rate in candidates if exp_val > 0 and rate > 0.0]
+        chosen = max(positive_candidates, key=lambda item: item[1], default=None)
+
+    if chosen is None:
+        return None, False
+
+    exp_val, rate = chosen
+    estimated_req = round(exp_val / (rate / 100.0))
+    return (estimated_req if estimated_req > 0 else None), True
+
+
+def predict_maple_level_up(
+    xp_history_data: List[Tuple[str, int, int, str]],
+    level_exp_map: Optional[Dict[int, int]] = None,
+) -> Optional[Dict[str, Any]]:
+    """최근 7개 경험치 히스토리를 기반으로 다음 레벨업 예정일을 예측합니다. (2026-12-18, Gemini 4 Neon)
+
+    Args:
+        xp_history_data: (날짜 'YYYY-MM-DD', 레벨, 경험치 int, 경험치 진행도 '%') 목록
+        level_exp_map: DB(app_meta.maple_level_exp)에서 조회한 레벨별 필요 경험치 맵
+
+    Returns:
+        Optional[Dict[str, Any]]: 7개 미만이면 None, 충족 시 예측 결과 딕셔너리
+    """
+    if not xp_history_data or len(xp_history_data) < 7:
+        return None
+
+    parsed_rows = []
+    records_by_level: Dict[int, List[Tuple[int, float]]] = {}
+    for date_str, lvl, exp_int, exp_rate_str in xp_history_data:
+        parsed_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        rate_pct = _parse_exp_rate_pct(exp_rate_str)
+        lvl_int = int(lvl)
+        exp_val = int(exp_int)
+        parsed_rows.append((parsed_date, lvl_int, exp_val, rate_pct))
+        records_by_level.setdefault(lvl_int, []).append((exp_val, rate_pct))
+
+    parsed_rows.sort(key=lambda row: row[0])
+    oldest_date = parsed_rows[0][0]
+    latest_date, latest_lvl, latest_exp, latest_rate = parsed_rows[-1]
+
+    elapsed_days = (latest_date - oldest_date).days
+    if elapsed_days <= 0:
+        return None
+
+    used_estimated = False
+    total_gained_exp = 0
+
+    for idx in range(1, len(parsed_rows)):
+        _, prev_lvl, prev_exp, _ = parsed_rows[idx - 1]
+        _, curr_lvl, curr_exp, _ = parsed_rows[idx]
+
+        if curr_lvl < prev_lvl or prev_exp < 0 or curr_exp < 0:
+            return None
+
+        if curr_lvl == prev_lvl:
+            total_gained_exp += curr_exp - prev_exp
+        else:
+            prev_req, is_est = _resolve_required_exp_for_level(prev_lvl, level_exp_map, records_by_level)
+            if prev_req is None:
+                return None
+            used_estimated = used_estimated or is_est
+
+            between_req_sum = 0
+            for mid_lvl in range(prev_lvl + 1, curr_lvl):
+                mid_req, mid_est = _resolve_required_exp_for_level(mid_lvl, level_exp_map, records_by_level)
+                if mid_req is None:
+                    return None
+                used_estimated = used_estimated or mid_est
+                between_req_sum += mid_req
+
+            total_gained_exp += max(0, prev_req - prev_exp) + between_req_sum + curr_exp
+
+    curr_req_exp, curr_est = _resolve_required_exp_for_level(latest_lvl, level_exp_map, records_by_level)
+    if curr_req_exp is None or curr_req_exp <= 0:
+        return None
+    used_estimated = used_estimated or curr_est
+
+    daily_avg_exp = total_gained_exp / elapsed_days
+    daily_avg_rate = (daily_avg_exp / curr_req_exp) * 100.0
+    remaining_exp = max(0, curr_req_exp - max(0, latest_exp))
+    exp_source = "estimated" if used_estimated else "db"
+
+    if daily_avg_exp <= 0:
+        return {
+            "current_level": latest_lvl,
+            "next_level": latest_lvl + 1,
+            "current_exp_rate": latest_rate,
+            "elapsed_days": elapsed_days,
+            "total_gained_exp": int(total_gained_exp),
+            "daily_avg_exp": float(daily_avg_exp),
+            "daily_avg_rate": float(daily_avg_rate),
+            "remaining_exp": int(remaining_exp),
+            "days_to_level_up": None,
+            "expected_level_up_date": None,
+            "can_predict": False,
+            "reason": "no_gain",
+            "exp_table_source": exp_source,
+        }
+
+    days_ceil = math.ceil(remaining_exp / daily_avg_exp)
+    if days_ceil > 999:
+        return {
+            "current_level": latest_lvl,
+            "next_level": latest_lvl + 1,
+            "current_exp_rate": latest_rate,
+            "elapsed_days": elapsed_days,
+            "total_gained_exp": int(total_gained_exp),
+            "daily_avg_exp": float(daily_avg_exp),
+            "daily_avg_rate": float(daily_avg_rate),
+            "remaining_exp": int(remaining_exp),
+            "days_to_level_up": None,
+            "expected_level_up_date": None,
+            "can_predict": False,
+            "reason": "too_long",
+            "exp_table_source": exp_source,
+        }
+
+    expected_date = (latest_date + timedelta(days=days_ceil)).strftime("%Y-%m-%d")
+    return {
+        "current_level": latest_lvl,
+        "next_level": latest_lvl + 1,
+        "current_exp_rate": latest_rate,
+        "elapsed_days": elapsed_days,
+        "total_gained_exp": int(total_gained_exp),
+        "daily_avg_exp": float(daily_avg_exp),
+        "daily_avg_rate": float(daily_avg_rate),
+        "remaining_exp": int(remaining_exp),
+        "days_to_level_up": int(days_ceil),
+        "expected_level_up_date": expected_date,
+        "can_predict": True,
+        "reason": None,
+        "exp_table_source": exp_source,
+    }
+
+
+def _format_compact_exp_korean(exp_val: float | int) -> str:
+    """경험치 수치를 이미지/요약 표시용 한글 축약 단위(조/억/만)로 변환합니다. (2026-12-18, Gemini 4 Neon)"""
+    val = int(round(exp_val))
+    if val <= 0:
+        return "0"
+    if val >= 1_000_000_000_000:
+        jo = val // 1_000_000_000_000
+        eok = (val % 1_000_000_000_000) // 100_000_000
+        return f"{jo:,}조 {eok:,}억" if eok > 0 else f"{jo:,}조"
+    if val >= 100_000_000:
+        eok = val / 100_000_000
+        return f"{eok:,.1f}억" if eok < 100 else f"{int(round(eok)):,}억"
+    if val >= 10_000:
+        return f"{val // 10_000:,}만"
+    return f"{val:,}"
+
+
+def format_xp_prediction_text(prediction: Optional[Dict[str, Any]]) -> str:
+    """B안(텍스트 출력) 및 요약 안내용 레벨업 예측 메시지를 생성합니다. (2026-12-18, Gemini 4 Neon)"""
+    if prediction is None:
+        return "최근 7회 경험치 변동 기록이 모이지 않아 레벨업 예정일을 계산할 수 없어양!"
+
+    source_note = (
+        " *(요구 경험치 역산 추정 기준)*"
+        if prediction.get("exp_table_source") == "estimated"
+        else ""
+    )
+    elapsed_days = prediction["elapsed_days"]
+    daily_rate = prediction["daily_avg_rate"]
+    daily_exp_str = preprocess_int_with_korean(max(0, int(round(prediction["daily_avg_exp"]))))
+
+    if not prediction.get("can_predict"):
+        if prediction.get("reason") == "too_long":
+            return (
+                f"**Lv.{prediction['next_level']} 예상 레벨업:** 예측 불가 (999일 초과)\n"
+                f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p ({daily_exp_str}){source_note}"
+            )
+        return (
+            f"**Lv.{prediction['next_level']} 예상 레벨업:** 예측 불가 (경험치 증가 없음)\n"
+            f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p{source_note}"
+        )
+
+    return (
+        f"**Lv.{prediction['next_level']} 예상 레벨업:** {prediction['expected_level_up_date']} "
+        f"(약 {prediction['days_to_level_up']}일 후)\n"
+        f"**최근 {elapsed_days}일 일평균:** +{daily_rate:.3f}%p ({daily_exp_str}){source_note}"
+    )
+
+
+def render_xp_history_chart_sync(
+    xp_history_data: List[Tuple[str, int, int, str]],
+    plot_title: str,
+    created_date_text: str,
+    queried_at_text: str,
+    prediction: Optional[Dict[str, Any]] = None,
+    theme: Literal["auto", "light", "dark"] = "auto",
+    show_summary_in_image: bool = True,
+) -> bytes:
+    """메이플스토리 1주간 경험치 히스토리 그래프 PNG 바이트를 동기 생성합니다. (2026-12-18, Gemini 4 Neon)"""
+    resolved_theme = ("light" if is_daytime_kst() else "dark") if theme == "auto" else theme
+
+    if resolved_theme == "dark":
+        palette = {
+            "fig_bg": "#1A1F2E",
+            "ax_bg": "#232A3E",
+            "bar_default": "#3EB489",
+            "bar_latest": "#F5C451",
+            "bar_levelup": "#60A5FA",
+            "text_primary": "#F8FAFC",
+            "text_secondary": "#94A3B8",
+            "text_bar_lvl": "#E2E8F0",
+            "grid": "#64748B",
+            "spine": "#475569",
+            "card_bg": "#141926",
+            "card_border": "#334155",
+            "accent_text": "#F5C451",
+        }
+    else:
+        palette = {
+            "fig_bg": "#F8FAFC",
+            "ax_bg": "#FFFFFF",
+            "bar_default": "#6EE7B7",
+            "bar_latest": "#10B981",
+            "bar_levelup": "#3B82F6",
+            "text_primary": "#0F172A",
+            "text_secondary": "#64748B",
+            "text_bar_lvl": "#1E293B",
+            "grid": "#94A3B8",
+            "spine": "#CBD5E1",
+            "card_bg": "#F1F5F9",
+            "card_border": "#CBD5E1",
+            "accent_text": "#059669",
+        }
+
+    rows = []
+    for date_str, lvl, exp_int, exp_rate_str in xp_history_data:
+        parsed_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        rows.append((parsed_date, int(lvl), int(exp_int), _parse_exp_rate_pct(exp_rate_str)))
+    rows.sort(key=lambda r: r[0])
+
+    current_year = kst_format_now().year
+    labels = [
+        f"{d.month}월 {d.day}일" if d.year == current_year else f"{d.year}.{d.month}.{d.day}"
+        for d, _, _, _ in rows
+    ]
+    levels = [lvl for _, lvl, _, _ in rows]
+    rates = [rate for _, _, _, rate in rows]
+
+    has_summary_box = show_summary_in_image and (prediction is not None)
+    fig_height = 4.45 if has_summary_box else 3.85
+    fig = Figure(figsize=(8.6, fig_height), dpi=180, facecolor=palette["fig_bg"])
+    canvas = FigureCanvasAgg(fig)
+
+    bottom_chart = 0.27 if has_summary_box else 0.16
+    ax = fig.add_axes([0.055, bottom_chart, 0.89, 0.78 - bottom_chart])
+    ax.set_facecolor(palette["ax_bg"])
+
+    x_positions = list(range(len(rows)))
+    ylim_base = 12.0
+    max_rate = max(rates) if rates else 0.0
+    ylim_top = max(78.0, max_rate) * 1.28 + ylim_base
+
+    bar_colors: List[str] = []
+    level_up_flags: List[bool] = []
+    for idx, lvl in enumerate(levels):
+        is_level_up = idx > 0 and lvl > levels[idx - 1]
+        level_up_flags.append(is_level_up)
+        if idx == len(levels) - 1:
+            bar_colors.append(palette["bar_latest"])
+        elif is_level_up:
+            bar_colors.append(palette["bar_levelup"])
+        else:
+            bar_colors.append(palette["bar_default"])
+
+    for xi, rate, lvl, color, is_lvl_up in zip(x_positions, rates, levels, bar_colors, level_up_flags):
+        bar_h = rate + ylim_base
+        ax.bar(xi, bar_h, width=0.56, color=color, linewidth=0, zorder=3, alpha=0.92)
+
+        ax.annotate(
+            f"{rate:.3f}%",
+            xy=(xi, bar_h),
+            xytext=(0, 5),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            weight="bold",
+            color=palette["text_primary"],
+            zorder=4,
+        )
+
+        lvl_label = f"▲ Lv.{lvl}" if is_lvl_up else f"Lv.{lvl}"
+        ax.annotate(
+            lvl_label,
+            xy=(xi, ylim_base * 0.48),
+            ha="center",
+            va="center",
+            fontsize=7.0,
+            weight="bold" if is_lvl_up else "normal",
+            color=palette["text_bar_lvl"],
+            zorder=4,
+        )
+
+    ax.set_xticks(x_positions)
+    ax.set_xticklabels(labels, fontproperties=fp_maplestory_light, fontsize=9, color=palette["text_primary"])
+    ax.tick_params(axis="x", length=0, pad=6)
+    ax.set_ylim(0, ylim_top)
+    ax.set_xlim(-0.6, max(len(rows) - 0.4, 0.6))
+    ax.set_yticks([])
+    ax.grid(axis="y", which="major", linestyle="--", linewidth=0.6, color=palette["grid"], alpha=0.22, zorder=1)
+    ax.axhline(0, linewidth=1.0, color=palette["spine"], zorder=2)
+
+    for spine in ("top", "right", "left"):
+        ax.spines[spine].set_visible(False)
+    ax.spines["bottom"].set_color(palette["spine"])
+    ax.spines["bottom"].set_linewidth(1.0)
+
+    fig.text(
+        0.5,
+        0.91,
+        plot_title,
+        ha="center",
+        va="center",
+        fontproperties=fp_maplestory_bold,
+        fontsize=16,
+        color=palette["text_primary"],
+    )
+    subtitle_text = f"현재 Lv.{levels[-1]} ({rates[-1]:.3f}%)  ·  변동 기록 {len(rows)}개"
+    fig.text(
+        0.5,
+        0.83,
+        subtitle_text,
+        ha="center",
+        va="center",
+        fontproperties=fp_maplestory_light,
+        fontsize=9.5,
+        color=palette["text_secondary"],
+    )
+
+    if has_summary_box and prediction is not None:
+        card_ax = fig.add_axes([0.055, 0.085, 0.89, 0.115])
+        card_ax.set_xlim(0, 1)
+        card_ax.set_ylim(0, 1)
+        card_ax.axis("off")
+
+        card_patch = FancyBboxPatch(
+            (0.005, 0.06),
+            0.99,
+            0.88,
+            boxstyle="round,pad=0.01,rounding_size=0.08",
+            facecolor=palette["card_bg"],
+            edgecolor=palette["card_border"],
+            linewidth=1.0,
+        )
+        card_ax.add_patch(card_patch)
+
+        elapsed_days = prediction["elapsed_days"]
+        daily_rate = prediction["daily_avg_rate"]
+        daily_exp_compact = _format_compact_exp_korean(prediction["daily_avg_exp"])
+
+        if prediction.get("can_predict"):
+            left_summary = (
+                f"Lv.{prediction['next_level']} 예상 레벨업: "
+                f"{prediction['expected_level_up_date']} (약 {prediction['days_to_level_up']}일 후)"
+            )
+        elif prediction.get("reason") == "too_long":
+            left_summary = f"Lv.{prediction['next_level']} 예상 레벨업: 예측 불가 (999일 초과)"
+        else:
+            left_summary = f"Lv.{prediction['next_level']} 예상 레벨업: 예측 불가 (변동 없음)"
+
+        right_summary = f"일평균 +{daily_rate:.3f}%p ({daily_exp_compact}/일 · {elapsed_days}일 기준)"
+        if prediction.get("exp_table_source") == "estimated":
+            right_summary += " *"
+
+        card_ax.text(
+            0.025,
+            0.5,
+            left_summary,
+            ha="left",
+            va="center",
+            fontproperties=fp_maplestory_bold,
+            fontsize=9.2,
+            color=palette["accent_text"],
+        )
+        card_ax.text(
+            0.975,
+            0.5,
+            right_summary,
+            ha="right",
+            va="center",
+            fontproperties=fp_maplestory_light,
+            fontsize=8.5,
+            color=palette["text_secondary"],
+        )
+
+    footer_ax = fig.add_axes([0.055, 0.015, 0.89, 0.05])
+    footer_ax.set_xlim(0, 1)
+    footer_ax.set_ylim(0, 1)
+    footer_ax.axis("off")
+    footer_ax.plot([0, 1], [0.88, 0.88], color=palette["spine"], linewidth=0.7, alpha=0.6)
+    footer_ax.text(
+        0.0,
+        0.35,
+        created_date_text,
+        ha="left",
+        va="center",
+        fontproperties=fp_maplestory_light,
+        fontsize=8.2,
+        color=palette["text_secondary"],
+    )
+    footer_ax.text(
+        1.0,
+        0.35,
+        queried_at_text,
+        ha="right",
+        va="center",
+        fontproperties=fp_maplestory_light,
+        fontsize=8.2,
+        color=palette["text_secondary"],
+    )
+
+    buffer = io.BytesIO()
+    canvas.print_png(buffer)
+    return buffer.getvalue()
+
+
+async def generate_xp_history_chart(
+    xp_history_data: List[Tuple[str, int, int, str]],
+    plot_title: str,
+    created_date_text: str,
+    queried_at_text: str,
+    prediction: Optional[Dict[str, Any]] = None,
+    theme: Literal["auto", "light", "dark"] = "auto",
+    show_summary_in_image: bool = True,
+) -> io.BytesIO:
+    """경험치 히스토리 그래프 이미지를 비동기로 생성하여 BytesIO로 반환합니다. (2026-12-18, Gemini 4 Neon)"""
+    png_bytes = await asyncio.to_thread(
+        render_xp_history_chart_sync,
+        xp_history_data=xp_history_data,
+        plot_title=plot_title,
+        created_date_text=created_date_text,
+        queried_at_text=queried_at_text,
+        prediction=prediction,
+        theme=theme,
+        show_summary_in_image=show_summary_in_image,
+    )
+    output = io.BytesIO(png_bytes)
+    output.seek(0)
+    return output
 
 
 async def get_basic_info(ocid: str, date_param: Optional[str] = None) -> Optional[Dict[str, Any]] | bool:

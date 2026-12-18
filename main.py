@@ -7,8 +7,9 @@ from bot_logger import logger
 
 # bot 유틸리티 함수
 from bot_helper import build_command_help, resolve_command, build_command_hint #도움말 예외처리
-from bot_helper import auto_clear_memory, update_bot_presence # 메모리 정리, 봇 상태 갱신
+from bot_helper import auto_clear_memory, update_bot_presence, auto_update_sun_times # 메모리 정리, 봇 상태 갱신, 일출/일몰 갱신
 from bot_helper import CUSTOM_EMOJI_PATTERN, expand_custom_emoji # 이모지 메시지 패턴
+from common.time import refresh_sun_times
 
 # Kafka 초기화
 from common_exceptions.client_exceptions import WebhookNoPermissionError
@@ -169,6 +170,11 @@ async def run_api_maple_fortune_today(ctx: commands.Context[BumKkiBot], characte
 async def run_api_maple_xp_history(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_xp_history_v2(ctx, character_name)
 
+# 경험치 추세 개선 및 레벨업 예정일 예측 테스트 명령어 (2026-12-18, Gemini 4 Neon)
+@bot.command(name="경험치v3", usage="캐릭터명 [text]", help="메이플스토리 캐릭터의 경험치 추세와 레벨업 예정일을 조회해양. (테스트) 예: `븜 경험치v3 마법사악`")
+async def run_api_maple_xp_history_v3(ctx: commands.Context[BumKkiBot], character_name: str, mode: Optional[str] = None):
+    await map_command.maple_xp_history_v3(ctx, character_name, mode=mode)
+
 @bot.command(name="경험치v1", usage="캐릭터명", help="메이플스토리 캐릭터의 1주간 경험치 히스토리를 조회해양. (구버전) 예: `븜 경험치 마법사악`")
 async def run_api_maple_xp_history_v1(ctx: commands.Context[BumKkiBot], character_name: str):
     await map_command.maple_xp_history(ctx, character_name)
@@ -299,11 +305,21 @@ async def on_ready():
         activity=discord.Game(name="븜 명령어 | 메이플스토리")
     )
     
+    # 일출/일몰 시간 초기화 및 주기적 갱신 태스크 시작 (2026-12-18, Gemini 4 Neon)
+    sun_times = refresh_sun_times()
+    logger.info(
+        "Initialized KST sun times: sunrise=%s, sunset=%s",
+        sun_times["sunrise"].strftime("%Y-%m-%d %H:%M"),
+        sun_times["sunset"].strftime("%Y-%m-%d %H:%M"),
+    )
+
     # 재연결 시 이미 실행중이면 start() 호출하지 않음
     if not auto_clear_memory.is_running():
         auto_clear_memory.start()
     if not update_bot_presence.is_running():
         update_bot_presence.start(bot)
+    if not auto_update_sun_times.is_running():
+        auto_update_sun_times.start()
 
     logger.info(f'Logged in as... {bot.user}!!')
 

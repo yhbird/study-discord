@@ -126,6 +126,9 @@ MEMORY_CLEAR_INTERVAL: int = 60  # minutes
 # 봇 상태 갱신 주기 (분)
 PRESENCE_UPDATE_INTERVAL: int = 30  # minutes
 
+# NOAA 일출/일몰 시간 갱신 주기 (분) (2026-12-18, Gemini 4 Neon)
+NOAA_UPDATE_INTERVAL: int = 360  # minutes (6시간)
+
 # API 결과 캐싱 시간 (초)
 NEXON_API_REFRESH_INTERVAL: int = 15  # minutes
 if BOT_TOKEN_RUN == 'dev':

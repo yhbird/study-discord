@@ -1428,6 +1428,106 @@ async def maple_xp_history_v2(ctx: commands.Context[BumKkiBot], character_name: 
         buffer.close()
 
 
+@with_timeout(COMMAND_TIMEOUT)
+@log_command(alt_func_name="븜 경험치v3")
+async def maple_xp_history_v3(
+    ctx: commands.Context[BumKkiBot],
+    character_name: str,
+    mode: Optional[str] = None,
+) -> None:
+    """MapleStory 캐릭터 경험치 히스토리 조회v3 (2026-12-18, Gemini 4 Neon)
+
+    Args:
+        ctx (commands.Context): Discord 명령어 컨텍스트
+        character_name (str): 메이플스토리 캐릭터 이름
+        mode (Optional[str]): A/B 테스트용 표시 모드 ('text'/'b'면 B안 텍스트 출력, 기본 A안 이미지 내장)
+
+    Returns:
+        ctx.send: matplotlib로 생성한 경험치 히스토리 그래프 이미지 첨부
+    """
+    if ctx.message.author.bot:
+        return
+
+    # 캐릭터 OCID 및 기본 정보 조회
+    try:
+        character_ocid: str = await ocid_resolver.resolve(character_name)
+        character_basic_info = await get_basic_info(character_ocid)
+    except NexonAPIError as e:
+        await handle_command_error(
+            ctx, e, NEXON_API_ERROR_MESSAGES,
+            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
+            expected=(NexonAPICharacterNotFound,),
+            character_name=character_name)
+        return
+
+    if not character_basic_info:
+        await ctx.send(f"캐릭터 이름이 '{character_name}'인 캐릭터가 없어양!")
+        return
+
+    character_name = character_basic_info.get('character_name', character_name)
+    character_world: str = (
+        str(character_basic_info.get('character_world')).strip()
+        if character_basic_info.get('character_world') is not None
+        else '알 수 없음'
+    )
+
+    # 캐릭터 생성일 및 조회 일시 (븜 장비 이미지 하단 푸터와 동일 포맷)
+    character_date_create_raw: str = str(character_basic_info.get('character_date_create') or '알 수 없음').strip()
+    if character_date_create_raw not in ('알 수 없음', '알수없음', ''):
+        create_ymd = character_date_create_raw.split("T")[0].split("-")
+        character_date_create: datetime | None = datetime.strptime(
+            character_date_create_raw.split("T")[0], "%Y-%m-%d"
+        )
+        created_date_text: str = (
+            f"생성일 {int(create_ymd[0]):04d}.{int(create_ymd[1]):02d}.{int(create_ymd[2]):02d}"
+        )
+    else:
+        character_date_create = None
+        created_date_text = "생성일 -"
+
+    try:
+        xp_history_data: List[Tuple[str, int, int, str]] = await get_weekly_xp_history_v3(
+            character_ocid=character_ocid, search_end=character_date_create
+        )
+    except NexonAPIError as e:
+        await handle_command_error(
+            ctx, e, NEXON_API_ERROR_MESSAGES,
+            default=MapleErrorMessage.BASIC_INFO_NOT_FOUND,
+            expected=(NexonAPICharacterNotFound,),
+            character_name=character_name)
+        return
+
+    if not xp_history_data:
+        await ctx.send(f"캐릭터 '{character_name}'의 경험치 히스토리 정보를 찾을 수 없어양!")
+        return
+
+    now_kst_dt = kst_format_now()
+    queried_at_text: str = f"조회 {now_kst_dt.strftime('%Y.%m.%d %H:%M')}"
+
+    # DB 레벨별 필요 경험치 테이블 로드 (미연결/미적재 시 역산 Fallback) 및 레벨업 예측
+    level_exp_map = await load_maple_level_exp_map(getattr(ctx.bot, "db", None))
+    prediction = predict_maple_level_up(xp_history_data, level_exp_map=level_exp_map)
+
+    use_text_mode = (mode or "").strip().lower() in ("text", "b")
+    plot_title: str = f"{character_world}월드 '{character_name}' 용사님의 경험치 추세"
+
+    buffer = await generate_xp_history_chart(
+        xp_history_data=xp_history_data,
+        plot_title=plot_title,
+        created_date_text=created_date_text,
+        queried_at_text=queried_at_text,
+        prediction=prediction,
+        theme="auto",
+        show_summary_in_image=not use_text_mode,
+    )
+
+    now_kst: str = now_kst_dt.strftime("%Y%m%d")
+    file = discord.File(buffer, filename=f"{character_ocid}_{now_kst}.png")
+    content_text = format_xp_prediction_text(prediction) if use_text_mode else None
+    await ctx.send(content=content_text, file=file)
+    buffer.close()
+
+
 @with_timeout(COMMAND_TIMEOUT*2)
 @log_command(alt_func_name="븜 컬렉션")
 async def maple_cordinate_history(ctx: commands.Context[BumKkiBot], character_name: str) -> None:

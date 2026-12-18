@@ -340,3 +340,15 @@ class AsyncDBConnector:
             rate_inc = 1 if rate_limited else 0
             err_inc = 1 if (not success and not rate_limited) else 0
             await conn.execute(query, discord_id, key_index, rate_inc, err_inc)
+
+    async def get_maple_level_exp_map(self) -> dict[int, int]:
+        """app_meta.maple_level_exp에서 레벨별 필요 경험치 맵을 조회합니다. (2026-12-18, Gemini 4 Neon)"""
+        async with self.pool.acquire() as connection:
+            conn: asyncpg.Connection = connection
+            query = """
+                select level, required_exp
+                from app_meta.maple_level_exp
+                order by level
+            """
+            rows = await conn.fetch(query)
+            return {int(row["level"]): int(row["required_exp"]) for row in rows}
